@@ -1,44 +1,50 @@
 use macroquad::prelude::*;
+use std::collections::HashMap;
 
+use crate::front::{claim_slot, set_owner, troops_of, BSet, Front};
 use crate::game::*;
 use crate::world::*;
 
 pub const PLAYERS: usize = 501; // you + 500 bots
-const STORM_START: u32 = 4000; // tick when the safe zone starts to shrink
-const STORM_END: u32 = 12000; // tick when it has shrunk to a single province
-const EXPAND_P: i32 = 6; // % chance per action that nearby free land is claimed (slow natural spread)
+const STORM_START: u32 = 5000; // tick when the safe zone starts to shrink
+const STORM_END: u32 = 13000; // tick when it has shrunk to a single slot
+const EXPAND_P: i32 = 12; // % chance per action that a nation grows by one tile (slow natural spread)
+const SLOT_PX: f32 = 11.4;
 
 pub struct Player {
     pub stars: f32,
-    pub land: u32,
+    pub land: u32, // small tiles held
     pub alive: bool,
     pub aggr: f32,
     pub color: Color,
-    pub kind: usize,  // the soldier type a bot likes to build
-    pub capital: usize, // the first tile: holding it lets you build and train
-    pub civ: u32,     // civilian factories (finished or being built)
-    pub mil: u32,     // military factories
+    pub kind: usize,    // the troop type a bot likes to train
+    pub capital: usize, // the first slot: holding it lets you build and train
+    pub civ: u32,
+    pub mil: u32,
+    pub mil_done: u32, // finished military factories
 }
 
 pub struct Royale {
     pub players: Vec<Player>,
-    pub owned: Vec<Vec<u32>>, // provinces per player
-    pub slot: Vec<u32>,       // position of each province inside its owner's list
+    pub owned: Vec<Vec<u32>>, // tiles per nation
+    pub oslot: Vec<u32>,      // position of each tile in its owner's list
+    pub borders: HashMap<(u16, u16), BSet>,
+    pub nbrs: Vec<Vec<u16>>, // nations sharing a border
+    pub fronts: HashMap<(u16, u16), Front>,
     pub started: bool,
     pub over: Option<bool>,
-    pub focus: Option<usize>,
+    pub focus: Option<usize>, // tile your natural growth is steered toward
     pub alive: usize,
     pub tick: u32,
     pub top: Vec<(usize, u32)>,
     pub rank: usize,
     pub place: usize,
     pub total_land: u32,
-    pub center: Vec2, // middle of the safe zone (map tiles)
+    pub center: Vec2,
     pub r0: f32,
     pub zone_r: f32,
-    pub land_list: Vec<u32>,
-    pub war_with: Vec<Vec<u16>>,  // per player: who they are at war with
-    pub ally_with: Vec<Vec<u16>>, // per player: who they are allied with
+    pub war_with: Vec<Vec<u16>>,
+    pub ally_with: Vec<Vec<u16>>,
 }
 
 impl Royale {
@@ -46,7 +52,10 @@ impl Royale {
         Royale {
             players: vec![],
             owned: vec![],
-            slot: vec![],
+            oslot: vec![],
+            borders: HashMap::new(),
+            nbrs: vec![],
+            fronts: HashMap::new(),
             started: false,
             over: None,
             focus: None,
@@ -59,7 +68,6 @@ impl Royale {
             center: vec2(0.0, 0.0),
             r0: 1.0,
             zone_r: 1.0,
-            land_list: vec![],
             war_with: vec![],
             ally_with: vec![],
         }
@@ -82,41 +90,10 @@ fn hsv(h: f32, s: f32, v: f32) -> Color {
 }
 
 pub fn owner_color(g: &Game, owner: usize) -> Color {
-    if owner == DEAD {
-        Color::new(0.16, 0.05, 0.08, 1.0)
-    } else if owner == NEUTRAL || owner >= g.roy.players.len() {
-        Color::new(0.30, 0.31, 0.34, 1.0)
-    } else {
+    if owner < g.roy.players.len() {
         g.roy.players[owner].color
-    }
-}
-
-pub fn claim(g: &mut Game, p: usize, i: usize) {
-    g.provs[p].owner = i;
-    g.roy.slot[p] = g.roy.owned[i].len() as u32;
-    g.roy.owned[i].push(p as u32);
-    g.roy.players[i].land += 1;
-    match g.bld[p] {
-        1 => g.roy.players[i].civ += 1,
-        2 => g.roy.players[i].mil += 1,
-        _ => {}
-    }
-    g.changed.push(p);
-    g.dirty = true;
-}
-
-pub fn release(g: &mut Game, p: usize, d: usize) {
-    let s = g.roy.slot[p] as usize;
-    g.roy.owned[d].swap_remove(s);
-    if s < g.roy.owned[d].len() {
-        let moved = g.roy.owned[d][s] as usize;
-        g.roy.slot[moved] = s as u32;
-    }
-    g.roy.players[d].land -= 1;
-    match g.bld[p] {
-        1 => g.roy.players[d].civ = g.roy.players[d].civ.saturating_sub(1),
-        2 => g.roy.players[d].mil = g.roy.players[d].mil.saturating_sub(1),
-        _ => {}
+    } else {
+        Color::new(0.30, 0.31, 0.34, 1.0)
     }
 }
 
@@ -138,38 +115,37 @@ fn region_weight(lon: f32, lat: f32) -> f32 {
     w
 }
 
-// start a fresh Territory Royale on the existing world map: all land is free, 500 bots pick spawn points
+// start a fresh game on the existing world: all land is free, 500 bots pick their first slot
 pub fn init(g: &mut Game) {
     g.armies.clear();
+    g.cards.clear();
+    g.band.clear();
+    g.panel = None;
+    g.sel_army = None;
+    g.menu = None;
+    g.paused = false;
+    g.speed_i = 1;
+    g.acc = 0.0;
     for b in g.bld.iter_mut() {
         *b = 0;
     }
     for b in g.bld_done.iter_mut() {
         *b = 0;
     }
-    g.sel_army = None;
-    g.menu = None;
-    g.paused = false;
-    g.speed_i = 1;
-    g.acc = 0.0;
-    let mut land: Vec<usize> = vec![];
-    for (i, p) in g.provs.iter_mut().enumerate() {
-        p.owner = NEUTRAL;
-        if !p.sea {
-            land.push(i);
-        }
+    for b in g.bld_owner.iter_mut() {
+        *b = NONE16;
+    }
+    g.bslots.clear();
+    for o in g.cells.own.iter_mut() {
+        *o = NONE16;
     }
     let mut r = Royale::new();
-    r.total_land = land.len() as u32;
-    r.land_list = land.iter().map(|&p| p as u32).collect();
-    let c = land[rand::gen_range(0, land.len())];
-    r.center = g.provs[c].pos;
-    r.r0 = land.iter().map(|&p| g.provs[p].pos.distance(r.center)).fold(1.0, f32::max);
-    r.zone_r = r.r0;
+    r.total_land = g.cells.land_list.len() as u32;
+    r.owned = vec![vec![]; PLAYERS];
+    r.oslot = vec![0; SW * SH];
+    r.nbrs = vec![vec![]; PLAYERS];
     r.war_with = vec![vec![]; PLAYERS];
     r.ally_with = vec![vec![]; PLAYERS];
-    r.slot = vec![0; g.provs.len()];
-    r.owned = vec![vec![]; PLAYERS];
     for i in 0..PLAYERS {
         let color = if i == 0 {
             Color::new(1.0, 0.95, 0.2, 1.0)
@@ -182,25 +158,45 @@ pub fn init(g: &mut Game) {
         };
         let roll = rand::gen_range(0, 100);
         let kind = if roll < 60 { 0 } else if roll < 85 { 1 } else { 2 };
-        r.players.push(Player { stars: START_STARS, land: 0, alive: i != 0, aggr: rand::gen_range(0.2f32, 1.0), color, kind, capital: usize::MAX, civ: 0, mil: 0 });
+        r.players.push(Player {
+            stars: START_STARS,
+            land: 0,
+            alive: i != 0,
+            aggr: rand::gen_range(0.2f32, 1.0),
+            color,
+            kind,
+            capital: usize::MAX,
+            civ: 0,
+            mil: 0,
+            mil_done: 0,
+        });
     }
     r.alive = PLAYERS - 1;
+    // land slots (with a few land tiles) the bots can start in; the storm centre is one of them
+    let slots: Vec<usize> = (0..g.provs.len())
+        .filter(|&s| !g.provs[s].sea && g.cells.slot_cells[s].iter().filter(|&&c| g.cells.land[c as usize] != 0).count() >= 3)
+        .collect();
+    let cs = slots[rand::gen_range(0, slots.len())];
+    let cc = *g.cells.slot_cells[cs].iter().find(|&&c| g.cells.land[c as usize] != 0).unwrap() as usize;
+    r.center = g.cells.pos(cc); // a land tile: whoever holds it at the very end wins
+    r.r0 = slots.iter().map(|&s| g.provs[s].pos.distance(r.center)).fold(1.0, f32::max);
+    r.zone_r = r.r0;
     g.roy = r;
-    // the bots start mostly in Europe, Asia and the Middle East: pick 500 provinces, weighted by region
-    let mut keyed: Vec<(f32, usize)> = land
+    // weighted sampling without replacement
+    let mut keyed: Vec<(f32, usize)> = slots
         .iter()
-        .map(|&p| {
-            let pos = g.provs[p].pos;
+        .map(|&s| {
+            let pos = g.provs[s].pos;
             let w = region_weight(pos.x / MW as f32 * 350.0 - 170.0, 84.0 - pos.y / MH as f32 * 142.0);
             let u = rand::gen_range(0.0001f32, 1.0);
-            (u.ln() / w, p) // weighted sampling without replacement
+            (u.ln() / w, s)
         })
         .collect();
     keyed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
     for b in 0..(PLAYERS - 1) {
-        let p = keyed[b].1;
-        claim(g, p, b + 1);
-        g.roy.players[b + 1].capital = p;
+        let s = keyed[b].1;
+        claim_slot(g, s, b + 1);
+        g.roy.players[b + 1].capital = s;
     }
     stats(g);
     g.recolor_all();
@@ -215,49 +211,49 @@ fn stats(g: &mut Game) {
     g.roy.top = v;
 }
 
-// tapping: the first tap chooses your spawn; later taps pick soldiers, train them, or steer your expansion
-pub fn tap(g: &mut Game, p: usize) -> Option<usize> {
+// tapping a tile. The first tap picks where you start; later taps open menus or steer your growth.
+// Returns the map position to look at when the game has just started.
+pub fn tap(g: &mut Game, c: usize, anchor: Vec2) -> Option<Vec2> {
     if g.roy.over.is_some() {
         return None;
     }
     if !g.roy.started {
-        if g.provs[p].sea || g.provs[p].owner != NEUTRAL {
+        let s = g.cells.slot[c] as usize;
+        if g.cells.land[c] == 0 || g.cells.own[c] != NONE16 || g.provs[s].sea {
             g.say("Pick free land");
             return None;
         }
-        claim(g, p, 0);
-        g.roy.players[0].capital = p;
+        claim_slot(g, s, 0);
+        g.roy.players[0].capital = s;
         g.roy.players[0].alive = true;
         g.roy.alive += 1;
         g.roy.started = true;
         stats(g);
         g.flush();
-        return Some(p);
+        return Some(g.provs[s].pos);
     }
     g.menu = None;
-    if g.tap_map(p) {
-        return None; // a selected soldier was sent there
-    }
-    if g.provs[p].owner == 0 && !g.provs[p].sea {
-        g.menu = Some(p); // your own land: build or train here
+    g.panel = None;
+    if g.sel_army.is_some() {
+        let s = g.cells.slot[c] as usize;
+        g.tap_ship(s);
         return None;
     }
-    if g.provs[p].sea || g.provs[p].owner == DEAD {
-        return None; // open water or lost land: nothing to show
-    }
-    if g.provs[p].owner < PLAYERS {
-        g.menu = Some(p); // another player's land: diplomacy
+    if g.cells.land[c] == 0 {
         return None;
     }
-    {
-        // anything else: steer where your territory grows and show what is there
-        g.roy.focus = if g.roy.focus == Some(p) { None } else { Some(p) };
-        let d = g.provs[p].owner;
-        if d < PLAYERS {
-            let foe: f32 = g.armies.iter().filter(|a| a.prov == p && a.owner == d).map(|a| a.size * ATK[a.kind]).sum();
-            let msg = if foe > 0.0 { format!("Bot {}: defended, strength {:.0}", d, foe) } else { format!("Bot {}: undefended - send a soldier!", d) };
-            g.say(&msg);
+    let s = g.cells.slot[c] as usize;
+    let o = g.cells.own[c];
+    if o == 0 {
+        if g.provs[s].sea {
+            g.say("Nothing can be built here");
+        } else {
+            g.menu = Some(MenuT { slot: s, nation: 0, anchor });
         }
+    } else if (o as usize) < PLAYERS {
+        g.menu = Some(MenuT { slot: s, nation: o as usize, anchor }); // another nation: diplomacy
+    } else if o == NONE16 {
+        g.roy.focus = if g.roy.focus == Some(c) { None } else { Some(c) }; // free land: steer your growth
     }
     None
 }
@@ -266,55 +262,75 @@ pub fn eliminate(g: &mut Game, d: usize) {
     g.roy.players[d].alive = false;
     g.roy.alive -= 1;
     g.armies.retain(|a| a.owner != d);
+    g.roy.fronts.retain(|&(a, b), _| a as usize != d && b as usize != d);
     crate::diplo::clear(g, d);
     if d == 0 {
+        g.cards.clear();
         g.roy.place = g.roy.alive + 1;
         g.roy.over = Some(false);
     }
 }
 
-// natural spread: slowly, only onto free land next to your own (taking land from others needs soldiers)
-fn act(g: &mut Game, i: usize) {
+// natural spread: slowly onto free land next to your own (taking land from others needs troops)
+fn expand(g: &mut Game, i: usize) {
     let n = g.roy.owned[i].len();
-    if n == 0 || rand::gen_range(0, 100) >= EXPAND_P {
+    if n == 0 {
         return;
     }
+    let acts = (1 + n / 200).min(8);
     let focus = if i == 0 { g.roy.focus } else { None };
-    let tries = if focus.is_some() { 10 } else { 5 };
-    let mut cands: Vec<(usize, bool)> = Vec::new();
-    for _ in 0..tries {
-        let from = g.roy.owned[i][rand::gen_range(0, n)] as usize;
-        for &q in &g.provs[from].adj {
-            if g.provs[q].owner == NEUTRAL {
-                cands.push((q, false));
-            }
+    for _ in 0..acts {
+        if rand::gen_range(0, 100) >= EXPAND_P {
+            continue;
         }
-        if cands.is_empty() && rand::gen_range(0, 100) < 6 {
-            for &q in &g.provs[from].sea_adj {
-                if !g.provs[q].sea && g.provs[q].owner == NEUTRAL {
-                    cands.push((q, true));
+        let n = g.roy.owned[i].len();
+        let tries = if focus.is_some() { 12 } else { 6 };
+        let mut cands: Vec<usize> = Vec::new();
+        for _ in 0..tries {
+            let c = g.roy.owned[i][rand::gen_range(0, n)] as usize;
+            for d in 0..4 {
+                if let Some(nb) = g.cells.nbr(c, d) {
+                    if g.cells.own[nb] == NONE16 {
+                        cands.push(nb);
+                    }
                 }
             }
         }
-    }
-    if cands.is_empty() {
-        return;
-    }
-    let (q, link) = match focus {
-        Some(f) => {
-            let fp = g.provs[f].pos;
-            *cands
-                .iter()
-                .min_by(|a, b| {
-                    let (da, db) = (g.provs[a.0].pos.distance(fp), g.provs[b.0].pos.distance(fp));
-                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .unwrap()
+        if cands.is_empty() && rand::gen_range(0, 100) < 12 {
+            // hop across a narrow strait to a nearby island
+            let c = g.roy.owned[i][rand::gen_range(0, n)] as usize;
+            let (cx, cy) = ((c % SW) as i32, (c / SW) as i32);
+            for dy in -3..=3i32 {
+                for dx in -3..=3i32 {
+                    let (x, y) = (cx + dx, cy + dy);
+                    if x < 0 || y < 0 || x >= SW as i32 || y >= SH as i32 {
+                        continue;
+                    }
+                    let t = y as usize * SW + x as usize;
+                    if g.cells.land[t] != 0 && g.cells.own[t] == NONE16 {
+                        cands.push(t);
+                    }
+                }
+            }
         }
-        None => cands[rand::gen_range(0, cands.len())],
-    };
-    let _ = link;
-    claim(g, q, i);
+        if cands.is_empty() {
+            continue;
+        }
+        let pick = match focus {
+            Some(f) => {
+                let fp = g.cells.pos(f);
+                *cands
+                    .iter()
+                    .min_by(|&&a, &&b| {
+                        let (da, db) = (g.cells.pos(a).distance(fp), g.cells.pos(b).distance(fp));
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .unwrap()
+            }
+            None => cands[rand::gen_range(0, cands.len())],
+        };
+        set_owner(g, pick, i);
+    }
 }
 
 // the safe zone shrinks around its centre; land outside it is lost for good
@@ -324,31 +340,26 @@ fn storm(g: &mut Game) {
         return;
     }
     let frac = ((t - STORM_START) as f32 / (STORM_END - STORM_START) as f32).min(1.0);
-    g.roy.zone_r = (g.roy.r0 * (1.0 - frac)).max(CELL * 0.5);
+    g.roy.zone_r = if t <= STORM_END {
+        (g.roy.r0 * (1.0 - frac)).max(SLOT_PX * 0.5)
+    } else {
+        (g.roy.zone_r * 0.97).max(2.0) // keeps closing until a single tile is left
+    };
     let (c, zr) = (g.roy.center, g.roy.zone_r);
-    let mut hit = false;
     let mut victims: Vec<usize> = Vec::new();
-    for k in 0..g.roy.land_list.len() {
-        let p = g.roy.land_list[k] as usize;
-        let o = g.provs[p].owner;
-        if o == DEAD || g.provs[p].pos.distance(c) <= zr {
+    for k in 0..g.cells.land_list.len() {
+        let cell = g.cells.land_list[k] as usize;
+        let o = g.cells.own[cell];
+        if o == GONE16 || g.cells.pos(cell).distance(c) <= zr {
             continue;
         }
-        if o != NEUTRAL {
-            release(g, p, o);
-            if g.roy.players[o].land == 0 && g.roy.players[o].alive {
-                victims.push(o);
-            }
+        set_owner(g, cell, DEAD);
+        if (o as usize) < PLAYERS && g.roy.players[o as usize].land == 0 && !victims.contains(&(o as usize)) {
+            victims.push(o as usize);
         }
-        g.provs[p].owner = DEAD;
-        g.changed.push(p);
-        hit = true;
     }
-    if hit {
-        g.dirty = true;
-        let provs = &g.provs;
-        g.armies.retain(|a| provs[a.prov].owner != DEAD);
-        for d in victims {
+    for d in victims {
+        if g.roy.players[d].alive {
             eliminate(g, d);
         }
     }
@@ -356,40 +367,48 @@ fn storm(g: &mut Game) {
 
 pub fn step(g: &mut Game) {
     g.roy.tick += 1;
-    let n = g.roy.players.len();
-    // income: every civilian factory pays its owner stars each cycle
-    if g.roy.tick % CYCLE == 0 {
-        let t = g.roy.tick;
-        for k in 0..g.roy.land_list.len() {
-            let p = g.roy.land_list[k] as usize;
-            if g.bld[p] == 1 && g.bld_done[p] <= t {
-                let o = g.provs[p].owner;
-                if o < PLAYERS && g.roy.players[o].alive {
-                    g.roy.players[o].stars += INCOME;
-                }
-            }
+    let t = g.roy.tick;
+    for i in 0..PLAYERS {
+        if g.roy.players[i].alive {
+            expand(g, i);
         }
     }
-    let start = (g.roy.tick as usize * 7) % n;
-    for k in 0..n {
-        let i = (start + k) % n;
-        if !g.roy.players[i].alive {
-            continue;
+    // income: every civilian factory pays its owner stars each cycle; count finished military factories
+    if t % CYCLE == 0 {
+        for p in g.roy.players.iter_mut() {
+            p.mil_done = 0;
         }
-        let acts = 1 + (g.roy.players[i].land / 20).min(2);
-        for _ in 0..acts {
-            act(g, i);
+        for k in 0..g.bslots.len() {
+            let s = g.bslots[k] as usize;
+            let o = g.bld_owner[s] as usize;
+            if g.bld_done[s] > t || o >= PLAYERS || !g.roy.players[o].alive {
+                continue;
+            }
+            match g.bld[s] {
+                1 => g.roy.players[o].stars += INCOME,
+                2 => g.roy.players[o].mil_done += 1,
+                _ => {}
+            }
         }
     }
     crate::ai::step(g);
     crate::diplo::ai_step(g);
+    crate::front::step(g);
     crate::units::step(g);
+    // your troops in training
+    let speed = 1.0 + 0.5 * g.roy.players[0].mil_done.saturating_sub(1) as f32;
+    for c in g.cards.iter_mut() {
+        if c.left > 0.0 {
+            c.left = (c.left - speed).max(0.0);
+        }
+    }
     storm(g);
-    if g.roy.tick % 5 == 0 {
+    if g.roy.started && t % 5 == 0 {
+        crate::front::compute_band(g);
         stats(g);
     }
-    if g.roy.over.is_none() && g.roy.alive <= 1 && g.roy.players[0].alive {
-        g.roy.over = Some(true);
+    if g.roy.over.is_none() && g.roy.alive <= 1 {
+        g.roy.over = Some(g.roy.players[0].alive);
     }
 }
 
@@ -397,17 +416,16 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
     let r = &g.roy;
     draw_rectangle(0.0, 0.0, sw, top, Color::new(0.1, 0.1, 0.14, 1.0));
     let txt = if !r.started {
-        "Tap free land to choose where you spawn".to_string()
+        "Tap free land to choose where you start".to_string()
     } else {
         let me = &r.players[0];
         format!(
-            "Alive {}/{}   Land {} ({:.1}%)   Stars {:.0}   Units {}   Rank {}   Zone {:.0}%",
+            "Alive {}/{}   Land {:.1}%   Stars {:.0}   Troops {}   Rank {}   Zone {:.0}%",
             r.alive,
             PLAYERS,
-            me.land,
             me.land as f32 / r.total_land as f32 * 100.0,
             me.stars,
-            g.armies.iter().filter(|a| a.owner == 0).count(),
+            troops_of(g, 0) + g.cards.len() as u32,
             r.rank,
             r.zone_r / r.r0 * 100.0
         )
@@ -417,8 +435,6 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
         let badge = format!("At war with {}   Allied with {}", r.war_with[0].len(), r.ally_with[0].len());
         draw_rectangle(0.0, top, fs * 14.0, fs * 1.1, Color::new(0.05, 0.06, 0.1, 0.7));
         draw_text(&badge, fs * 0.4, top + fs * 0.8, fs * 0.8, Color::new(0.9, 0.85, 0.6, 1.0));
-    }
-    if r.started {
         let (w, rh) = (fs * 7.5, fs * 1.2);
         let x = sw - w - 8.0;
         draw_rectangle(x, top + 8.0, w, rh * r.top.len() as f32 + 10.0, Color::new(0.05, 0.06, 0.1, 0.75));

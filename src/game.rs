@@ -1,24 +1,20 @@
 use macroquad::prelude::*;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
-use crate::diplo::hostile;
 use crate::royale::Royale;
 use crate::world::*;
 
+// a building slot (the big tile)
 pub struct Prov {
     pub pos: Vec2,
-    pub owner: usize,
     pub sea: bool,
     pub coast: bool,
-    pub sp: f32, // width of this province in map tiles (finer in the detail regions)
-    pub bb: (usize, usize, usize, usize), // bounding box in tiles
-    pub adj: Vec<usize>,                  // land borders
-    pub nadj: Vec<usize>,                 // neighbouring water provinces (for ships and for coastal land)
-    pub ladj: Vec<usize>,                 // for water provinces: neighbouring land provinces
-    pub sea_adj: Vec<usize>,              // sea lanes to other continents (slow)
+    pub sp: f32,          // width of the slot in map tiles
+    pub nadj: Vec<usize>, // neighbouring water slots (ships)
+    pub ladj: Vec<usize>, // for water slots: neighbouring land slots
 }
 
-// soldiers of any player (yours have owner 0)
+// ships (troops live in frontlines instead)
 pub struct Army {
     pub id: u32,
     pub owner: usize,
@@ -29,18 +25,76 @@ pub struct Army {
     pub prog: f32,
 }
 
+// a troop being trained at the bottom of the screen
+pub struct Card {
+    pub kind: usize,
+    pub left: f32, // ticks left; 0 = ready to drag onto a frontline
+}
+
+// the small tiles
+pub struct Cells {
+    pub own: Vec<u16>,  // owner nation, NONE16 nobody, GONE16 storm
+    pub slot: Vec<u16>, // which building slot the tile belongs to
+    pub land: Vec<u8>,
+    pub reg: Vec<u16>, // landmass id
+    pub grp: Vec<u8>,  // island group (0 none)
+    pub cut: HashSet<u64>,
+    pub slot_cells: Vec<Vec<u32>>,
+    pub land_list: Vec<u32>,
+}
+
+impl Cells {
+    // the neighbour of tile c in direction d, if one can be reached by land
+    pub fn nbr(&self, c: usize, d: usize) -> Option<usize> {
+        let (x, y) = (c % SW, c / SW);
+        let n = match d {
+            0 if x + 1 < SW => c + 1,
+            1 if x > 0 => c - 1,
+            2 if y + 1 < SH => c + SW,
+            3 if y > 0 => c - SW,
+            _ => return None,
+        };
+        if self.land[n] == 0 {
+            return None;
+        }
+        if self.reg[c] != self.reg[n] && !(self.grp[c] > 0 && self.grp[c] == self.grp[n]) {
+            return None; // different landmass
+        }
+        if !self.cut.is_empty() && self.cut.contains(&((c as u64) << 32 | n as u64)) {
+            return None; // a strait
+        }
+        Some(n)
+    }
+
+    pub fn pos(&self, c: usize) -> Vec2 {
+        vec2((c % SW * S + S / 2) as f32, (c / SW * S + S / 2) as f32)
+    }
+}
+
+// what the menu is about: a building slot, or another nation
+pub struct MenuT {
+    pub slot: usize,
+    pub nation: usize,
+    pub anchor: Vec2, // map position
+}
+
 pub struct Game {
     pub provs: Vec<Prov>,
-    pub tile: Vec<u16>,
-    pub changed: Vec<usize>,
+    pub cells: Cells,
     pub armies: Vec<Army>,
     pub next_id: u32,
     pub sel_army: Option<u32>,
-    pub menu: Option<usize>, // province whose build / train menu is open
-    pub bld: Vec<u8>,        // per province: 0 nothing, 1 civilian factory, 2 military factory
-    pub bld_done: Vec<u32>,  // tick at which that building is finished
+    pub menu: Option<MenuT>,
+    pub bld: Vec<u8>,       // per slot: 0 nothing, 1 civilian factory, 2 military factory, 3 dockyard
+    pub bld_done: Vec<u32>, // tick at which the building is finished
+    pub bld_owner: Vec<u16>,
+    pub bslots: Vec<u32>, // slots that have a building
+    pub cards: Vec<Card>,
+    pub band: Vec<(u32, u16)>,      // your frontline tiles and the nation across the border
+    pub panel: Option<(u16, Vec2)>, // frontline panel: enemy and screen position
     pub img: Image,
     pub tex: Texture2D,
+    pub dchunk: Vec<bool>,
     pub dirty: bool,
     pub paused: bool,
     pub speed_i: usize,
@@ -51,6 +105,9 @@ pub struct Game {
     pub flush_t: f32,
 }
 
+const CH: usize = 128; // texture upload chunk size in pixels
+pub const NCX: usize = (MW + CH - 1) / CH;
+
 impl Game {
     pub fn spawn(&mut self, owner: usize, prov: usize, size: f32, kind: usize) {
         let id = self.next_id;
@@ -58,91 +115,95 @@ impl Game {
         self.armies.push(Army { id, owner, kind, size, prov, path: VecDeque::new(), prog: 0.0 });
     }
 
-    fn paint_prov(&mut self, p: usize) {
-        let (x0, y0, x1, y1) = self.provs[p].bb;
-        let sea = self.provs[p].sea;
+    fn mark(&mut self, x: usize, y: usize) {
+        let k = (y / CH) * NCX + x / CH;
+        self.dchunk[k] = true;
+        self.dirty = true;
+    }
+
+    // paint one small tile (S x S pixels), with darker edges on slot and nation borders
+    pub fn paint_cell(&mut self, c: usize) {
+        let (cx, cy) = (c % SW, c / SW);
         let sea_col = Color::new(0.08, 0.14, 0.28, 1.0);
-        let base = if sea { sea_col } else { crate::royale::owner_color(self, self.provs[p].owner) };
-        let dark = Color::new(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0);
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                if self.tile[y * MW + x] as usize != p {
-                    continue;
-                }
-                let mut col = base;
-                if !sea {
-                    let rq = if x + 1 < MW { self.tile[y * MW + x + 1] as usize } else { p };
-                    let dq = if y + 1 < MH { self.tile[(y + 1) * MW + x] as usize } else { p };
-                    if rq != p || dq != p {
-                        // a border; where two land provinces are not linked (a strait) show water instead
-                        let strait = |q: usize| q != p && !self.provs[q].sea && !self.provs[p].adj.contains(&q);
-                        col = if strait(rq) || strait(dq) { sea_col } else { dark };
-                    }
-                }
-                self.img.set_pixel(x as u32, y as u32, col);
+        let land = self.cells.land[c] != 0;
+        let o = self.cells.own[c];
+        let base = if !land {
+            sea_col
+        } else if o == NONE16 {
+            Color::new(0.30, 0.31, 0.34, 1.0)
+        } else if o == GONE16 {
+            Color::new(0.16, 0.05, 0.08, 1.0)
+        } else {
+            self.roy.players[o as usize].color
+        };
+        let edge = |me: &Game, n: usize| -> Color {
+            if !land || me.cells.land[n] == 0 {
+                return base;
             }
+            let k = if me.cells.own[n] != o {
+                0.38
+            } else if me.cells.slot[n] != me.cells.slot[c] {
+                0.62
+            } else {
+                1.0
+            };
+            Color::new(base.r * k, base.g * k, base.b * k, 1.0)
+        };
+        let right = if cx + 1 < SW { edge(self, c + 1) } else { base };
+        let down = if cy + 1 < SH { edge(self, c + SW) } else { base };
+        for dy in 0..S {
+            for dx in 0..S {
+                let col = if dx == S - 1 { right } else if dy == S - 1 { down } else { base };
+                self.img.set_pixel((cx * S + dx) as u32, (cy * S + dy) as u32, col);
+            }
+        }
+        self.mark(cx * S, cy * S);
+    }
+
+    // a tile changed: repaint it and the tiles whose edges depend on it
+    pub fn repaint_around(&mut self, c: usize) {
+        self.paint_cell(c);
+        if c % SW > 0 {
+            self.paint_cell(c - 1);
+        }
+        if c >= SW {
+            self.paint_cell(c - SW);
         }
     }
 
     pub fn recolor_all(&mut self) {
-        for p in 0..self.provs.len() {
-            self.paint_prov(p);
+        for c in 0..SW * SH {
+            self.paint_cell(c);
         }
         self.tex.update(&self.img);
-        self.changed.clear();
+        for d in self.dchunk.iter_mut() {
+            *d = false;
+        }
         self.dirty = false;
     }
 
     pub fn flush(&mut self) {
-        let ch = std::mem::take(&mut self.changed);
         self.dirty = false;
-        if ch.is_empty() {
+        let n = self.dchunk.iter().filter(|&&d| d).count();
+        if n == 0 {
             return;
         }
-        let (mut x0, mut y0, mut x1, mut y1) = (MW, MH, 0usize, 0usize);
-        for p in ch {
-            self.paint_prov(p);
-            let b = self.provs[p].bb;
-            x0 = x0.min(b.0);
-            y0 = y0.min(b.1);
-            x1 = x1.max(b.2);
-            y1 = y1.max(b.3);
-        }
-        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
-        if w * h > MW * MH / 3 {
+        if n > 120 {
             self.tex.update(&self.img);
         } else {
-            let sub = self.img.sub_image(Rect::new(x0 as f32, y0 as f32, w as f32, h as f32));
-            self.tex.update_part(&sub, x0 as i32, y0 as i32, w as i32, h as i32);
-        }
-    }
-
-    pub fn bfs(&self, from: usize, goal: impl Fn(usize) -> bool) -> Option<VecDeque<usize>> {
-        let n = self.provs.len();
-        let mut prev = vec![usize::MAX; n];
-        let mut seen = vec![false; n];
-        let mut q = VecDeque::new();
-        q.push_back(from);
-        seen[from] = true;
-        while let Some(u) = q.pop_front() {
-            if u != from && goal(u) {
-                let mut path = VecDeque::new();
-                let mut c = u;
-                while c != from {
-                    path.push_front(c);
-                    c = prev[c];
+            for k in 0..self.dchunk.len() {
+                if !self.dchunk[k] {
+                    continue;
                 }
-                return Some(path);
-            }
-            for &v in self.provs[u].adj.iter().chain(self.provs[u].sea_adj.iter()) {
-                if !seen[v] && !self.provs[v].sea && self.provs[v].owner != DEAD {
-                    seen[v] = true;
-                    prev[v] = u;
-                    q.push_back(v);
-                }
+                let (x0, y0) = ((k % NCX) * CH, (k / NCX) * CH);
+                let (w, h) = (CH.min(MW - x0), CH.min(MH - y0));
+                let sub = self.img.sub_image(Rect::new(x0 as f32, y0 as f32, w as f32, h as f32));
+                self.tex.update_part(&sub, x0 as i32, y0 as i32, w as i32, h as i32);
             }
         }
-        None
+        for d in self.dchunk.iter_mut() {
+            *d = false;
+        }
     }
 
     // route over water for ships
@@ -179,52 +240,35 @@ impl Game {
         self.toast_t = 2.0;
     }
 
-    // a soldier is selected: send it to the tapped province. Returns false if no soldier is selected.
-    pub fn tap_map(&mut self, p: usize) -> bool {
+    // a ship is selected: send it to the tapped water slot
+    pub fn tap_ship(&mut self, p: usize) -> bool {
         let id = match self.sel_army {
             Some(id) => id,
             None => return false,
         };
-        if self.provs[p].owner == DEAD {
-            self.say("Can't go there");
-            return true;
-        }
-        let from = self.armies.iter().find(|a| a.id == id).map(|a| (a.prov, a.size * ATK[a.kind], a.kind));
-        let (f, power, kind) = match from {
-            Some(x) => x,
+        let from = self.armies.iter().find(|a| a.id == id).map(|a| a.prov);
+        let f = match from {
+            Some(f) => f,
             None => {
                 self.sel_army = None;
                 return true;
             }
         };
         if f == p {
-            self.sel_army = None; // tapped its own tile: let go of it
+            self.sel_army = None;
             return true;
         }
-        let ship = is_naval(kind);
-        if ship && !self.provs[p].sea {
+        if !self.provs[p].sea {
             self.say("Ships can only sail on water");
             return true;
         }
-        if !ship && self.provs[p].sea {
-            self.say("Soldiers can't walk on water");
-            return true;
-        }
-        let route = if ship { self.bfs_sea(f, |q| q == p) } else { self.bfs(f, |q| q == p) };
-        match route {
+        match self.bfs_sea(f, |q| q == p) {
             Some(path) => {
-                let foe: f32 = self.armies.iter().filter(|a| a.prov == p && hostile(self, 0, a.owner)).map(|a| a.size * ATK[a.kind]).sum();
-                let owner = self.provs[p].owner;
-                if foe > 0.0 {
-                    self.say(&format!("Attacking enemy soldiers: strength {:.0} vs your {:.0}", foe, power));
-                } else if owner != 0 && owner < crate::royale::PLAYERS && !hostile(self, 0, owner) {
-                    self.say(&format!("You are not at war with Bot {} - declare war to take their land", owner));
-                }
                 if let Some(a) = self.armies.iter_mut().find(|a| a.id == id) {
                     a.path = path;
                     a.prog = 0.0;
                 }
-                self.sel_army = None; // let go so the next soldier can be picked right away
+                self.sel_army = None;
             }
             None => self.say("Unreachable"),
         }

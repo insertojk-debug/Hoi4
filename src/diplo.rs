@@ -3,8 +3,8 @@ use macroquad::prelude::*;
 use crate::game::*;
 use crate::royale::PLAYERS;
 
-const WAR_START: u32 = 900; // bots declare no wars before this tick
-const PLAYER_GRACE: u32 = 2500; // ...and none against you before this one
+const WAR_START: u32 = 2200; // bots declare no wars before this tick
+const PLAYER_GRACE: u32 = 4000; // ...and none against you before this one
 
 pub fn at_war(g: &Game, a: usize, b: usize) -> bool {
     a != b && a < PLAYERS && b < PLAYERS && g.roy.war_with[a].contains(&(b as u16))
@@ -99,24 +99,14 @@ pub fn clear(g: &mut Game, d: usize) {
     g.roy.ally_with[d].clear();
 }
 
-// a random player owning land next to one of i's provinces
+// a random nation sharing a border with i
 fn neighbour_owner(g: &Game, i: usize) -> Option<usize> {
-    let m = g.roy.owned[i].len();
-    if m == 0 {
-        return None;
+    let n = &g.roy.nbrs[i];
+    if n.is_empty() {
+        None
+    } else {
+        Some(n[rand::gen_range(0, n.len())] as usize)
     }
-    for _ in 0..8 {
-        let p = g.roy.owned[i][rand::gen_range(0, m)] as usize;
-        let adj = &g.provs[p].adj;
-        if adj.is_empty() {
-            continue;
-        }
-        let o = g.provs[adj[rand::gen_range(0, adj.len())]].owner;
-        if o < PLAYERS && o != i {
-            return Some(o);
-        }
-    }
-    None
 }
 
 // the bots' diplomacy: eager for war while many are alive, then more and more peaceful
@@ -149,7 +139,7 @@ pub fn ai_step(g: &mut Game) {
         }
         // pick a fight with a neighbour
         let max_wars = if aggr > 0.7 { 3 } else { 2 };
-        if g.roy.war_with[i].len() < max_wars && rand::gen_range(0.0f32, 1.0) < w * (0.3 + aggr) * 0.7 {
+        if g.roy.war_with[i].len() < max_wars && rand::gen_range(0.0f32, 1.0) < w * (0.3 + aggr) * 0.35 {
             if let Some(n) = neighbour_owner(g, i) {
                 // give a human player a few minutes before bots turn on them
                 let grace = n == 0 && tick < PLAYER_GRACE;

@@ -3,103 +3,19 @@ use macroquad::prelude::*;
 mod ai;
 mod diplo;
 mod econ;
+mod front;
 mod game;
 mod gen;
 mod geo;
 mod royale;
+mod ui;
 mod units;
 mod world;
 
+use diplo::{allied, at_war};
 use game::*;
+use ui::*;
 use world::*;
-
-// bottom bar: PLAY/PAUSE, SPEED, ZOOM+, ZOOM-
-const BW: [f32; 4] = [1.4, 1.4, 0.8, 0.8];
-
-struct Lay {
-    fs: f32,
-    top: f32,
-    bar: f32,
-    base: f32,
-    avail_h: f32,
-}
-
-fn layout() -> Lay {
-    let sw = screen_width();
-    let sh = screen_height();
-    let fs = (sh / 24.0).clamp(14.0, 48.0);
-    let top = fs * 1.8;
-    let bar = fs * 3.2;
-    let avail_h = (sh - top - bar).max(1.0);
-    let base = (sw / MW as f32).min(avail_h / MH as f32);
-    Lay { fs, top, bar, base, avail_h }
-}
-
-fn ctext(t: &str, cx: f32, cy: f32, fs: f32, col: Color) {
-    let d = measure_text(t, None, fs as u16, 1.0);
-    draw_text(t, cx - d.width / 2.0, cy + d.height / 2.0, fs, col);
-}
-
-fn button_x(sw: f32, i: usize) -> (f32, f32) {
-    let total: f32 = BW.iter().sum();
-    let x: f32 = BW[..i].iter().sum::<f32>() / total * sw;
-    (x, BW[i] / total * sw)
-}
-
-// the build / train menu: a panel with a header and up to three buttons, placed next to a tile
-fn menu_layout(l: &Lay, sw: f32, sh: f32, anchor: Vec2, n: usize, header_w: f32) -> (Rect, Vec<Rect>) {
-    let bw = (l.fs * 6.6).min((sw - 40.0) / 3.3);
-    let bh = l.fs * 3.6;
-    let gap = l.fs * 0.35;
-    let hh = l.fs * 1.5;
-    let items_w = if n > 0 { n as f32 * bw + (n as f32 - 1.0) * gap } else { 0.0 };
-    let pw = (items_w.max(header_w) + gap * 2.0).min(sw - 8.0);
-    let ph = hh + if n > 0 { bh + gap } else { 0.0 } + gap * 0.5;
-    let x0 = (anchor.x - pw / 2.0).clamp(4.0, (sw - pw - 4.0).max(4.0));
-    let mut y0 = anchor.y - ph - l.fs * 1.2;
-    if y0 < l.top + 4.0 {
-        y0 = anchor.y + l.fs * 1.2;
-    }
-    y0 = y0.clamp(l.top + 4.0, (sh - l.bar - ph - 4.0).max(l.top + 4.0));
-    let panel = Rect::new(x0, y0, pw, ph);
-    let start = x0 + (pw - items_w) / 2.0;
-    let items = (0..n).map(|k| Rect::new(start + k as f32 * (bw + gap), y0 + hh, bw, bh)).collect();
-    (panel, items)
-}
-
-// where each soldier's box is drawn: up to three side by side under the tile centre
-fn soldier_rects(g: &Game, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32, fs: f32, sw: f32, sh: f32, top: f32) -> Vec<(usize, Rect)> {
-    let mut n_at = vec![0u8; g.provs.len()];
-    for a in &g.armies {
-        n_at[a.prov] = n_at[a.prov].saturating_add(1);
-    }
-    let mut k_at = vec![0u8; g.provs.len()];
-    let mut out = Vec::new();
-    for (i, a) in g.armies.iter().enumerate() {
-        let k = k_at[a.prov] as usize;
-        k_at[a.prov] = k_at[a.prov].saturating_add(1);
-        if k >= 6 {
-            continue;
-        }
-        let cell = g.provs[a.prov].sp * scale; // this province's size on screen
-        let marker = cell < fs * 0.7;
-        let bw = (cell * 0.6).clamp(fs * 0.9, fs * 2.2);
-        let bh = bw * 0.75;
-        let c = to_screen(g.provs[a.prov].pos);
-        if c.x < -bw * 4.0 || c.x > sw + bw * 4.0 || c.y < top - bh || c.y > sh + bh {
-            continue; // off screen
-        }
-        if marker {
-            let m = (cell * 0.8).max(6.0);
-            out.push((i, Rect::new(c.x - m / 2.0 + k as f32 * 2.0, c.y - m / 2.0, m, m)));
-        } else {
-            let n = n_at[a.prov].min(6) as f32;
-            let total = n * bw + (n - 1.0) * 3.0;
-            out.push((i, Rect::new(c.x - total / 2.0 + k as f32 * (bw + 3.0), c.y + cell * 0.08, bw, bh)));
-        }
-    }
-    out
-}
 
 fn conf() -> Conf {
     Conf {
@@ -124,6 +40,8 @@ async fn main() {
     let mut press: Option<(Vec2, Vec2)> = None;
     let mut moved = false;
     let mut pinch_prev: Option<f32> = None;
+    let mut drag: Option<usize> = None; // a ready card being dragged to a frontline
+    let mut plus_open = false;
     loop {
         let l = layout();
         let sw = screen_width();
@@ -131,6 +49,8 @@ async fn main() {
         let dt = get_frame_time();
         let mid_y = l.top + l.avail_h / 2.0;
         let (mx, my) = mouse_position();
+        let mouse = vec2(mx, my);
+        let ty = tray_y(&l, sh);
 
         // ---- title screen ----
         if screen == 0 {
@@ -144,8 +64,8 @@ async fn main() {
                 DrawTextureParams { dest_size: Some(vec2(MW as f32 * sc, MH as f32 * sc)), ..Default::default() },
             );
             ctext("WORLD CONQUEST", sw / 2.0, sh * 0.2, l.fs * 2.6, WHITE);
-            ctext("Pick your capital, build factories, train soldiers,", sw / 2.0, sh * 0.31, l.fs * 0.9, GRAY);
-            ctext("and outlast 500 rival nations.", sw / 2.0, sh * 0.31 + l.fs * 1.2, l.fs * 0.9, GRAY);
+            ctext("Pick your capital, build factories, train troops,", sw / 2.0, sh * 0.31, l.fs * 0.9, GRAY);
+            ctext("hold your frontlines and outlast 500 rival nations.", sw / 2.0, sh * 0.31 + l.fs * 1.2, l.fs * 0.9, GRAY);
             let (bw, bh) = ((sw * 0.7).min(l.fs * 20.0), l.fs * 3.6);
             let (x, y) = (sw / 2.0 - bw / 2.0, sh * 0.55);
             draw_rectangle(x, y, bw, bh, Color::new(0.2, 0.28, 0.45, 0.95));
@@ -156,6 +76,8 @@ async fn main() {
                 cam = vec2(MW as f32 / 2.0, MH as f32 / 2.0);
                 zoom = 1.0;
                 press = None;
+                drag = None;
+                plus_open = false;
                 screen = 1;
             }
             next_frame().await;
@@ -164,6 +86,18 @@ async fn main() {
 
         let scale = l.base * zoom;
         let to_screen = move |p: Vec2| vec2(sw / 2.0 + (p.x - cam.x) * scale, mid_y + (p.y - cam.y) * scale);
+        // the nearest piece of your frontline to a screen position
+        let near_band = |g: &Game, at: Vec2, max: f32| -> Option<(usize, u16)> {
+            let mut best: Option<(f32, usize, u16)> = None;
+            for &(c, b) in &g.band {
+                let p = to_screen(g.cells.pos(c as usize));
+                let d = p.distance(at);
+                if d <= max && best.map_or(true, |x| d < x.0) {
+                    best = Some((d, c as usize, b));
+                }
+            }
+            best.map(|x| (x.1, x.2))
+        };
 
         // ---- input ----
         let (_, wy) = mouse_wheel();
@@ -183,21 +117,33 @@ async fn main() {
         } else {
             pinch_prev = None;
             if is_mouse_button_pressed(MouseButton::Left) {
-                let mouse = vec2(mx, my);
-                let menu_geo = g.menu.map(|p| {
-                    let info = g.menu_content(p);
+                let (plus_r, card_r) = tray_rects(&l, sh, g.cards.len());
+                let (pm_panel, pm_items) = plus_menu(&l, sw, sh);
+                let menu_geo = g.menu.as_ref().map(|m| {
+                    let info = g.menu_content(m);
                     let hw = measure_text(&info.header, None, (l.fs * 0.9) as u16, 1.0).width + l.fs;
-                    let (panel, items) = menu_layout(&l, sw, sh, to_screen(g.provs[p].pos), info.items.len(), hw);
-                    (p, panel, items)
+                    let (panel, items) = menu_layout(&l, sw, sh, to_screen(m.anchor), info.items.len(), hw);
+                    (m.slot, m.nation, panel, items)
                 });
                 if g.roy.over.is_some() {
                     screen = 0;
-                } else if menu_geo.as_ref().map_or(false, |m| m.1.contains(mouse)) {
-                    // a tap inside the menu
-                    let (p, _, items) = menu_geo.unwrap();
+                } else if plus_open && pm_panel.contains(mouse) {
+                    for (k, r) in pm_items.iter().enumerate() {
+                        if r.contains(mouse) {
+                            match g.train_start(k) {
+                                Ok(()) => {
+                                    g.say(&format!("Training {}", KIND_NAMES[k]));
+                                    plus_open = false;
+                                }
+                                Err(e) => g.say(e),
+                            }
+                        }
+                    }
+                } else if menu_geo.as_ref().map_or(false, |m| m.2.contains(mouse)) {
+                    let (slot, nation, _, items) = menu_geo.unwrap();
                     for (k, r) in items.iter().enumerate() {
                         if r.contains(mouse) {
-                            match g.menu_pick(p, k) {
+                            match g.menu_pick(slot, nation, k) {
                                 Ok(msg) => {
                                     g.say(&msg);
                                     g.menu = None;
@@ -206,8 +152,23 @@ async fn main() {
                             }
                         }
                     }
+                } else if my > ty && my < sh - l.bar {
+                    g.menu = None;
+                    g.panel = None;
+                    if plus_r.contains(mouse) {
+                        plus_open = !plus_open;
+                    } else {
+                        plus_open = false;
+                        for (i, r) in card_r.iter().enumerate() {
+                            if r.contains(mouse) && g.cards[i].left <= 0.0 {
+                                drag = Some(i);
+                            }
+                        }
+                    }
                 } else if my > sh - l.bar {
                     g.menu = None;
+                    g.panel = None;
+                    plus_open = false;
                     let mut bi = 0;
                     for i in 0..4 {
                         let (x, w) = button_x(sw, i);
@@ -222,13 +183,28 @@ async fn main() {
                         _ => zoom = (zoom / 1.4).clamp(1.0, 24.0),
                     }
                 } else if my > l.top {
+                    plus_open = false;
                     press = Some((mouse, cam));
                     moved = false;
                 }
             }
-            if let Some((start, cam0)) = press {
+            // dragging a trained troop onto a frontline
+            if let Some(i) = drag {
+                if is_mouse_button_released(MouseButton::Left) {
+                    drag = None;
+                    if my > l.top && my < ty && i < g.cards.len() {
+                        match near_band(&g, mouse, (l.fs * 2.5).max(40.0)) {
+                            Some((_, b)) => match g.assign_card(i, b as usize) {
+                                Ok(m) => g.say(&m),
+                                Err(e) => g.say(e),
+                            },
+                            None => g.say("Drop it on one of your frontlines (the coloured border band)"),
+                        }
+                    }
+                }
+            } else if let Some((start, cam0)) = press {
                 if is_mouse_button_down(MouseButton::Left) {
-                    let delta = vec2(mx, my) - start;
+                    let delta = mouse - start;
                     if delta.length() > l.fs * 0.4 {
                         moved = true;
                     }
@@ -237,29 +213,37 @@ async fn main() {
                     }
                 }
                 if is_mouse_button_released(MouseButton::Left) {
-                    if !moved && g.roy.started && g.roy.over.is_none() {
-                        // a tap on one of your soldiers selects that soldier
-                        let rects = soldier_rects(&g, &to_screen, scale, l.fs, sw, sh, l.top);
-                        let mouse = vec2(mx, my);
-                        let hit = rects.iter().rev().find(|(i, r)| g.armies[*i].owner == 0 && r.contains(mouse)).map(|(i, _)| g.armies[*i].id);
-                        if let Some(id) = hit {
-                            g.sel_army = if g.sel_army == Some(id) { None } else { Some(id) };
-                            g.menu = None;
-                            press = None;
+                    if !moved && g.roy.over.is_none() {
+                        // a tap on one of your ships selects it
+                        let mut handled = false;
+                        if g.roy.started {
+                            let rects = ship_rects(&g, &to_screen, scale, l.fs, sw, sh, l.top);
+                            let hit = rects.iter().rev().find(|(i, r)| g.armies[*i].owner == 0 && r.contains(mouse)).map(|(i, _)| g.armies[*i].id);
+                            if let Some(id) = hit {
+                                g.sel_army = if g.sel_army == Some(id) { None } else { Some(id) };
+                                g.menu = None;
+                                g.panel = None;
+                                handled = true;
+                            }
                         }
-                    }
-                    if press.is_some() && !moved {
-                        let tx = ((mx - sw / 2.0) / scale + cam.x).floor();
-                        let ty = ((my - mid_y) / scale + cam.y).floor();
-                        if tx >= 0.0 && ty >= 0.0 && (tx as usize) < MW && (ty as usize) < MH {
-                            let p = g.tile[ty as usize * MW + tx as usize] as usize;
-                            // zoomed far out the soldier boxes are tiny: a tap on the tile picks its first soldier
-                            let first = g.armies.iter().find(|a| a.owner == 0 && a.prov == p).map(|a| a.id);
-                            if g.roy.started && g.provs[p].sp * scale < l.fs * 0.7 && g.sel_army.is_none() && first.is_some() {
-                                g.sel_army = first;
-                            } else if let Some(sp) = royale::tap(&mut g, p) {
-                                cam = g.provs[sp].pos; // jump to your capital
-                                zoom = 12.0;
+                        // a tap on your frontline shows who stands there
+                        if !handled && g.roy.started && g.sel_army.is_none() {
+                            if let Some((_, b)) = near_band(&g, mouse, (l.fs * 1.0).max(S as f32 * scale)) {
+                                g.panel = Some((b, mouse));
+                                g.menu = None;
+                                handled = true;
+                            }
+                        }
+                        if !handled {
+                            let (px, py) = (((mx - sw / 2.0) / scale + cam.x).floor(), ((my - mid_y) / scale + cam.y).floor());
+                            if px >= 0.0 && py >= 0.0 && (px as usize) < MW && (py as usize) < MH {
+                                let c = (py as usize / S) * SW + px as usize / S;
+                                g.panel = None;
+                                let anchor = g.cells.pos(c);
+                                if let Some(pos) = royale::tap(&mut g, c, anchor) {
+                                    cam = pos; // jump to your capital
+                                    zoom = 12.0;
+                                }
                             }
                         }
                     }
@@ -287,7 +271,7 @@ async fn main() {
                 g.acc = 0.0;
             }
         }
-        // redraw the map a few times a second (many provinces change hands every tick)
+        // upload the changed parts of the map a few times a second
         g.flush_t += dt;
         if g.dirty && g.flush_t > 0.1 {
             g.flush();
@@ -305,36 +289,39 @@ async fn main() {
             sw / 2.0 - cam.x * scale,
             mid_y - cam.y * scale,
             WHITE,
-            DrawTextureParams {
-                dest_size: Some(vec2(MW as f32 * scale, MH as f32 * scale)),
-                ..Default::default()
-            },
+            DrawTextureParams { dest_size: Some(vec2(MW as f32 * scale, MH as f32 * scale)), ..Default::default() },
         );
-
-        // sea lanes
-        for (a, pa) in g.provs.iter().enumerate() {
-            for &b in &pa.sea_adj {
-                if a < b {
-                    let s = to_screen(pa.pos);
-                    let e = to_screen(g.provs[b].pos);
-                    draw_line(s.x, s.y, e.x, e.y, 2.0, Color::new(0.5, 0.8, 1.0, 0.55));
-                }
-            }
-        }
         // the safe zone: a white ring marks the last safe spot, the red circle is the shrinking edge
         {
             let c = to_screen(g.roy.center);
-            draw_circle_lines(c.x, c.y, (l.fs * 0.8).max(CELL * 2.0 * scale), 3.0, WHITE);
+            draw_circle_lines(c.x, c.y, (l.fs * 0.8).max(20.0 * scale), 3.0, WHITE);
             draw_circle(c.x, c.y, l.fs * 0.15, WHITE);
             if g.roy.zone_r < g.roy.r0 * 0.995 {
                 draw_circle_lines(c.x, c.y, g.roy.zone_r * scale, 3.0, Color::new(1.0, 0.3, 0.3, 0.9));
             }
         }
-        // where you are steering your expansion
+        // where you are steering your growth
         if let Some(f) = g.roy.focus {
-            let c = to_screen(g.provs[f].pos);
+            let c = to_screen(g.cells.pos(f));
             draw_circle_lines(c.x, c.y, l.fs * 1.2, 3.0, YELLOW);
             draw_circle(c.x, c.y, l.fs * 0.2, YELLOW);
+        }
+        // your frontlines: a band three small tiles thick along each border
+        let tile_px = S as f32 * scale;
+        let dragging = drag.is_some();
+        for &(c, b) in &g.band {
+            let p = to_screen(g.cells.pos(c as usize));
+            if p.x < -tile_px || p.x > sw + tile_px || p.y < l.top - tile_px || p.y > ty {
+                continue;
+            }
+            let col = if at_war(&g, 0, b as usize) {
+                Color::new(1.0, 0.15, 0.15, if dragging { 0.65 } else { 0.4 })
+            } else if allied(&g, 0, b as usize) {
+                Color::new(0.2, 1.0, 0.3, if dragging { 0.6 } else { 0.35 })
+            } else {
+                Color::new(1.0, 0.9, 0.2, if dragging { 0.6 } else { 0.3 })
+            };
+            draw_rectangle(p.x - tile_px / 2.0, p.y - tile_px / 2.0, tile_px, tile_px, col);
         }
         // your capital
         if g.roy.started {
@@ -343,34 +330,31 @@ async fn main() {
             let col = if g.has_capital(0) { Color::new(1.0, 0.85, 0.2, 1.0) } else { RED };
             draw_circle_lines(c.x, c.y, (l.fs * 0.7).max(g.provs[cp].sp * scale * 0.6), 3.0, col);
         }
-        // factories
-        for &pu in &g.roy.land_list {
-            let p = pu as usize;
-            if g.bld[p] == 0 {
-                continue;
-            }
-            let cl = g.provs[p].sp * scale;
+        // factories on the building slots
+        for &su in &g.bslots {
+            let s = su as usize;
+            let cl = g.provs[s].sp * scale;
             if cl < l.fs * 0.7 {
-                continue; // too small to draw at this zoom
+                continue;
             }
             let ic = (cl * 0.42).max(l.fs * 0.55);
-            let c = to_screen(g.provs[p].pos);
-            if c.x < -ic || c.x > sw + ic || c.y < l.top - ic || c.y > sh {
+            let c = to_screen(g.provs[s].pos);
+            if c.x < -ic || c.x > sw + ic || c.y < l.top - ic || c.y > ty {
                 continue;
             }
-            let done = g.bld_done[p] <= g.roy.tick;
-            let (col, label) = match (g.bld[p], done) {
+            let done = g.bld_done[s] <= g.roy.tick;
+            let (col, label) = match (g.bld[s], done) {
                 (1, true) => (Color::new(0.95, 0.8, 0.2, 1.0), "$"),
                 (3, true) => (Color::new(0.35, 0.6, 0.95, 1.0), "D"),
                 (_, true) => (Color::new(0.85, 0.3, 0.3, 1.0), "M"),
                 _ => (Color::new(0.5, 0.5, 0.55, 1.0), ".."),
             };
-            let r = Rect::new(c.x - ic / 2.0, c.y - cl * 0.22 - ic / 2.0, ic, ic);
+            let r = Rect::new(c.x - ic / 2.0, c.y - ic / 2.0, ic, ic);
             draw_rectangle(r.x, r.y, r.w, r.h, col);
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, BLACK);
-            ctext(label, c.x, c.y - cl * 0.22, ic * 0.8, BLACK);
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 3.0, royale::owner_color(&g, g.bld_owner[s] as usize));
+            ctext(label, c.x, c.y, ic * 0.8, BLACK);
         }
-        // path of the selected soldier
+        // path of the selected ship
         if let Some(id) = g.sel_army {
             if let Some(a) = g.armies.iter().find(|a| a.id == id) {
                 let mut prev = to_screen(g.provs[a.prov].pos);
@@ -381,42 +365,26 @@ async fn main() {
                 }
             }
         }
-        // soldiers: up to three boxes side by side on a tile
-        let rects = soldier_rects(&g, &to_screen, scale, l.fs, sw, sh, l.top);
+        // ships
+        let rects = ship_rects(&g, &to_screen, scale, l.fs, sw, sh, l.top);
         for (i, r) in &rects {
             let a = &g.armies[*i];
             let col = royale::owner_color(&g, a.owner);
             let selected = g.sel_army == Some(a.id);
-            if g.provs[a.prov].sp * scale < l.fs * 0.7 {
-                draw_rectangle(r.x, r.y, r.w, r.h, col);
-                draw_rectangle_lines(r.x, r.y, r.w, r.h, if selected { 3.0 } else { 1.0 }, if selected { RED } else { BLACK });
-                continue;
-            }
             draw_rectangle(r.x, r.y, r.w, r.h, Color::new(col.r * 0.55, col.g * 0.55, col.b * 0.55, 1.0));
-            let mine = a.owner == 0;
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, if selected { 5.0 } else if mine { 3.0 } else { 1.5 }, if selected { YELLOW } else { WHITE });
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, if selected { 5.0 } else if a.owner == 0 { 3.0 } else { 1.5 }, if selected { YELLOW } else { WHITE });
             ctext(&format!("{}{}", KIND_LETTER[a.kind], a.size.ceil() as i32), r.x + r.w / 2.0, r.y + r.h / 2.0, r.h * 0.8, WHITE);
         }
 
-        // the build / train menu
-        if let Some(p) = g.menu {
-            let info = g.menu_content(p);
-            let hw = measure_text(&info.header, None, (l.fs * 0.9) as u16, 1.0).width + l.fs;
-            let (panel, items) = menu_layout(&l, sw, sh, to_screen(g.provs[p].pos), info.items.len(), hw);
-            draw_rectangle(panel.x, panel.y, panel.w, panel.h, Color::new(0.05, 0.06, 0.1, 0.94));
-            draw_rectangle_lines(panel.x, panel.y, panel.w, panel.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
-            ctext(&info.header, panel.x + panel.w / 2.0, panel.y + l.fs * 0.75, l.fs * 0.9, WHITE);
-            for (k, r) in items.iter().enumerate() {
-                let it = &info.items[k];
-                let bg = if it.ok { Color::new(0.22, 0.30, 0.45, 1.0) } else { Color::new(0.20, 0.20, 0.22, 1.0) };
-                let fg = if it.ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
-                draw_rectangle(r.x, r.y, r.w, r.h, bg);
-                draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.75, 0.8, 0.95, 0.8));
-                ctext(&it.title, r.x + r.w / 2.0, r.y + r.h * 0.28, l.fs * 0.8, fg);
-                ctext(&it.line2, r.x + r.w / 2.0, r.y + r.h * 0.58, l.fs * 0.75, fg);
-                ctext(&it.line3, r.x + r.w / 2.0, r.y + r.h * 0.82, l.fs * 0.6, Color::new(0.8, 0.85, 0.6, if it.ok { 1.0 } else { 0.5 }));
-            }
+        // the build / diplomacy menu
+        if let Some(mt) = &g.menu {
+            draw_menu(&g, &l, sw, sh, to_screen(mt.anchor));
         }
+        if let Some((enemy, at)) = g.panel {
+            draw_front_panel(&g, &l, sw, sh, enemy as usize, at);
+        }
+
+        draw_tray(&g, &l, sw, sh, drag, plus_open);
 
         // bottom bar
         draw_rectangle(0.0, sh - l.bar, sw, l.bar, Color::new(0.1, 0.1, 0.14, 1.0));
@@ -432,9 +400,16 @@ async fn main() {
             ctext(t, x + w / 2.0, sh - l.bar / 2.0, l.fs * 0.85, WHITE);
         }
         if g.toast_t > 0.0 {
-            ctext(&g.toast, sw / 2.0, sh - l.bar - l.fs * 1.2, l.fs * 1.1, YELLOW);
+            ctext(&g.toast, sw / 2.0, ty - l.fs * 1.2, l.fs * 1.1, YELLOW);
         }
         royale::draw(&g, l.fs, l.top, sw, sh);
+        // the card being dragged follows your finger
+        if let Some(i) = drag {
+            if i < g.cards.len() {
+                let s = l.tray - 8.0;
+                draw_card(Rect::new(mx - s / 2.0, my - s / 2.0, s, s), g.cards[i].kind, None, true, 1);
+            }
+        }
 
         next_frame().await;
     }
