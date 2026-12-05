@@ -28,7 +28,8 @@ pub struct Army {
 // a troop being trained at the bottom of the screen
 pub struct Card {
     pub kind: usize,
-    pub left: f32, // ticks left; 0 = ready to drag onto a frontline
+    pub enemy: u16, // the frontline it will join when it is trained
+    pub left: f32,  // ticks left
 }
 
 // the small tiles
@@ -91,7 +92,7 @@ pub struct Game {
     pub bslots: Vec<u32>, // slots that have a building
     pub cards: Vec<Card>,
     pub band: Vec<(u32, u16)>,      // your frontline tiles and the nation across the border
-    pub panel: Option<(u16, Vec2)>, // frontline panel: enemy and screen position
+    pub panel: Option<(u16, Vec2)>, // the selected frontline (the enemy across it)
     pub img: Image,
     pub tex: Texture2D,
     pub dchunk: Vec<bool>,

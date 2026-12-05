@@ -1,5 +1,5 @@
 use crate::diplo::{allied, at_war, break_alliance, declare_war, propose_alliance, propose_peace};
-use crate::front::{add_troop, slot_nations, slot_owner};
+use crate::front::{slot_nations, slot_owner};
 use crate::game::*;
 use crate::world::*;
 
@@ -89,13 +89,16 @@ impl Game {
         Ok(())
     }
 
-    // the "+" at the bottom of the screen: start training a troop (it becomes a card)
-    pub fn train_start(&mut self, kind: usize) -> Result<(), &'static str> {
+    // the "+" beside a frontline's troops: train a troop that joins that frontline when it is done
+    pub fn train_start(&mut self, kind: usize, enemy: usize) -> Result<(), &'static str> {
         if !self.has_capital(0) {
             return Err("Capital lost - you can't train");
         }
         if self.roy.players[0].mil_done == 0 {
             return Err("Finish a Military Factory first");
+        }
+        if !self.roy.borders.contains_key(&(0, enemy as u16)) {
+            return Err("No frontline there");
         }
         if self.cards.len() >= MAX_CARDS {
             return Err("The training queue is full");
@@ -104,22 +107,8 @@ impl Game {
             return Err("Not enough stars");
         }
         self.roy.players[0].stars -= STAR_COST[kind];
-        self.cards.push(Card { kind, left: TRAIN_TIME[kind] });
+        self.cards.push(Card { kind, enemy: enemy as u16, left: TRAIN_TIME[kind] });
         Ok(())
-    }
-
-    // drop a trained card on one of your frontlines
-    pub fn assign_card(&mut self, idx: usize, enemy: usize) -> Result<String, &'static str> {
-        if idx >= self.cards.len() || self.cards[idx].left > 0.0 {
-            return Err("Still training");
-        }
-        if !self.roy.borders.contains_key(&(0, enemy as u16)) {
-            return Err("No frontline there");
-        }
-        let kind = self.cards[idx].kind;
-        self.cards.remove(idx);
-        add_troop(self, 0, enemy, kind);
-        Ok(format!("{} joined the frontline against Bot {}", KIND_NAMES[kind], enemy))
     }
 
     pub fn menu_content(&self, m: &MenuT) -> MenuInfo {

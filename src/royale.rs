@@ -1,7 +1,7 @@
 use macroquad::prelude::*;
 use std::collections::HashMap;
 
-use crate::front::{claim_slot, set_owner, troops_of, BSet, Front};
+use crate::front::{add_troop, claim_slot, set_owner, troops_of, BSet, Front};
 use crate::game::*;
 use crate::world::*;
 
@@ -397,10 +397,17 @@ pub fn step(g: &mut Game) {
     crate::units::step(g);
     // your troops in training
     let speed = 1.0 + 0.5 * g.roy.players[0].mil_done.saturating_sub(1) as f32;
-    for c in g.cards.iter_mut() {
-        if c.left > 0.0 {
-            c.left = (c.left - speed).max(0.0);
+    let mut done: Vec<usize> = Vec::new();
+    for (i, c) in g.cards.iter_mut().enumerate() {
+        c.left = (c.left - speed).max(0.0);
+        if c.left <= 0.0 {
+            done.push(i);
         }
+    }
+    // a trained troop joins its frontline by itself
+    for i in done.into_iter().rev() {
+        let c = g.cards.remove(i);
+        add_troop(g, 0, c.enemy as usize, c.kind);
     }
     storm(g);
     if g.roy.started && t % 5 == 0 {

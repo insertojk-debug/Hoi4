@@ -40,8 +40,9 @@ async fn main() {
     let mut press: Option<(Vec2, Vec2)> = None;
     let mut moved = false;
     let mut pinch_prev: Option<f32> = None;
-    let mut drag: Option<usize> = None; // a ready card being dragged to a frontline
-    let mut plus_open = false;
+    let mut tray_scroll = 0.0f32; // the frontline squares can be scrolled sideways
+    let mut tray_press: Option<(f32, f32, bool)> = None; // finger start x, scroll at start, moved
+    let mut plus_open = false; // the troop choice after pressing a frontline's +
     loop {
         let l = layout();
         let sw = screen_width();
@@ -54,29 +55,13 @@ async fn main() {
 
         // ---- title screen ----
         if screen == 0 {
-            clear_background(Color::new(0.05, 0.05, 0.08, 1.0));
-            let sc = (sw / MW as f32).min(sh / MH as f32);
-            draw_texture_ex(
-                &g.tex,
-                sw / 2.0 - MW as f32 * sc / 2.0,
-                sh / 2.0 - MH as f32 * sc / 2.0,
-                Color::new(0.35, 0.35, 0.4, 1.0),
-                DrawTextureParams { dest_size: Some(vec2(MW as f32 * sc, MH as f32 * sc)), ..Default::default() },
-            );
-            ctext("WORLD CONQUEST", sw / 2.0, sh * 0.2, l.fs * 2.6, WHITE);
-            ctext("Pick your capital, build factories, train troops,", sw / 2.0, sh * 0.31, l.fs * 0.9, GRAY);
-            ctext("hold your frontlines and outlast 500 rival nations.", sw / 2.0, sh * 0.31 + l.fs * 1.2, l.fs * 0.9, GRAY);
-            let (bw, bh) = ((sw * 0.7).min(l.fs * 20.0), l.fs * 3.6);
-            let (x, y) = (sw / 2.0 - bw / 2.0, sh * 0.55);
-            draw_rectangle(x, y, bw, bh, Color::new(0.2, 0.28, 0.45, 0.95));
-            draw_rectangle_lines(x, y, bw, bh, 3.0, Color::new(0.75, 0.8, 0.95, 1.0));
-            ctext("PLAY", sw / 2.0, y + bh / 2.0, l.fs * 1.7, WHITE);
-            if is_mouse_button_pressed(MouseButton::Left) && mx >= x && mx <= x + bw && my >= y && my <= y + bh {
+            if title_screen(&g, &l, sw, sh, mouse) {
                 royale::init(&mut g);
                 cam = vec2(MW as f32 / 2.0, MH as f32 / 2.0);
                 zoom = 1.0;
                 press = None;
-                drag = None;
+                tray_press = None;
+                tray_scroll = 0.0;
                 plus_open = false;
                 screen = 1;
             }
@@ -117,8 +102,8 @@ async fn main() {
         } else {
             pinch_prev = None;
             if is_mouse_button_pressed(MouseButton::Left) {
-                let (plus_r, card_r) = tray_rects(&l, sh, g.cards.len());
-                let (pm_panel, pm_items) = plus_menu(&l, sw, sh);
+                let geo = g.panel.map(|(e, _)| panel_geo(&g, &l, sw, sh, e as usize));
+                let pm = geo.as_ref().map(|gp| plus_menu(&l, sw, gp.plus));
                 let menu_geo = g.menu.as_ref().map(|m| {
                     let info = g.menu_content(m);
                     let hw = measure_text(&info.header, None, (l.fs * 0.9) as u16, 1.0).width + l.fs;
@@ -127,12 +112,14 @@ async fn main() {
                 });
                 if g.roy.over.is_some() {
                     screen = 0;
-                } else if plus_open && pm_panel.contains(mouse) {
-                    for (k, r) in pm_items.iter().enumerate() {
+                } else if plus_open && pm.as_ref().map_or(false, |p| p.0.contains(mouse)) {
+                    // choosing which troop to train for the selected frontline
+                    let enemy = g.panel.map_or(0, |p| p.0 as usize);
+                    for (k, r) in pm.unwrap().1.iter().enumerate() {
                         if r.contains(mouse) {
-                            match g.train_start(k) {
+                            match g.train_start(k, enemy) {
                                 Ok(()) => {
-                                    g.say(&format!("Training {}", KIND_NAMES[k]));
+                                    g.say(&format!("Training {} for the frontline against Bot {}", KIND_NAMES[k], enemy));
                                     plus_open = false;
                                 }
                                 Err(e) => g.say(e),
@@ -152,22 +139,16 @@ async fn main() {
                             }
                         }
                     }
+                } else if geo.as_ref().map_or(false, |gp| gp.panel.contains(mouse)) {
+                    // inside the frontline panel: the "+" asks which troop to train
+                    let gp = geo.unwrap();
+                    plus_open = if gp.plus.contains(mouse) { !plus_open } else { false };
                 } else if my > ty && my < sh - l.bar {
                     g.menu = None;
-                    g.panel = None;
-                    if plus_r.contains(mouse) {
-                        plus_open = !plus_open;
-                    } else {
-                        plus_open = false;
-                        for (i, r) in card_r.iter().enumerate() {
-                            if r.contains(mouse) && g.cards[i].left <= 0.0 {
-                                drag = Some(i);
-                            }
-                        }
-                    }
+                    plus_open = false;
+                    tray_press = Some((mx, tray_scroll, false));
                 } else if my > sh - l.bar {
                     g.menu = None;
-                    g.panel = None;
                     plus_open = false;
                     let mut bi = 0;
                     for i in 0..4 {
@@ -188,17 +169,32 @@ async fn main() {
                     moved = false;
                 }
             }
-            // dragging a trained troop onto a frontline
-            if let Some(i) = drag {
+            // the frontline squares: drag sideways to scroll, tap one to look at that frontline
+            if let Some((sx, s0, mv)) = tray_press {
+                if is_mouse_button_down(MouseButton::Left) {
+                    let dx = mx - sx;
+                    let mv2 = mv || dx.abs() > l.fs * 0.4;
+                    tray_press = Some((sx, s0, mv2));
+                    if mv2 {
+                        tray_scroll = (s0 - dx).clamp(0.0, tray_max_scroll(&l, sw, fronts_list(&g).len()));
+                    }
+                }
                 if is_mouse_button_released(MouseButton::Left) {
-                    drag = None;
-                    if my > l.top && my < ty && i < g.cards.len() {
-                        match near_band(&g, mouse, (l.fs * 2.5).max(40.0)) {
-                            Some((_, b)) => match g.assign_card(i, b as usize) {
-                                Ok(m) => g.say(&m),
-                                Err(e) => g.say(e),
-                            },
-                            None => g.say("Drop it on one of your frontlines (the coloured border band)"),
+                    let was_scroll = tray_press.map_or(false, |t| t.2);
+                    tray_press = None;
+                    if !was_scroll {
+                        let fl = fronts_list(&g);
+                        for (i, r) in tray_rects(&l, sh, fl.len(), tray_scroll).iter().enumerate() {
+                            if r.contains(mouse) {
+                                let e = fl[i];
+                                plus_open = false;
+                                if g.panel.map(|p| p.0) == Some(e) {
+                                    g.panel = None;
+                                } else {
+                                    g.panel = Some((e, mouse));
+                                    frame_front(&mut g, &l, e, sw, &mut cam, &mut zoom);
+                                }
+                            }
                         }
                     }
                 }
@@ -230,6 +226,7 @@ async fn main() {
                         if !handled && g.roy.started && g.sel_army.is_none() {
                             if let Some((_, b)) = near_band(&g, mouse, (l.fs * 1.0).max(S as f32 * scale)) {
                                 g.panel = Some((b, mouse));
+                                plus_open = false;
                                 g.menu = None;
                                 handled = true;
                             }
@@ -257,6 +254,13 @@ async fn main() {
         let hh = l.avail_h / 2.0 / scale;
         cam.x = if hw >= MW as f32 / 2.0 { MW as f32 / 2.0 } else { cam.x.clamp(hw, MW as f32 - hw) };
         cam.y = if hh >= MH as f32 / 2.0 { MH as f32 / 2.0 } else { cam.y.clamp(hh, MH as f32 - hh) };
+
+        if let Some((e, _)) = g.panel {
+            if !g.roy.nbrs[0].contains(&e) {
+                g.panel = None;
+                plus_open = false;
+            }
+        }
 
         // ---- simulation ----
         if g.roy.started && g.roy.over.is_none() && !g.paused {
@@ -308,18 +312,19 @@ async fn main() {
         }
         // your frontlines: a band three small tiles thick along each border
         let tile_px = S as f32 * scale;
-        let dragging = drag.is_some();
+        let sel = g.panel.map(|p| p.0);
         for &(c, b) in &g.band {
             let p = to_screen(g.cells.pos(c as usize));
             if p.x < -tile_px || p.x > sw + tile_px || p.y < l.top - tile_px || p.y > ty {
                 continue;
             }
+            let a = if sel == Some(b) { 0.75 } else if sel.is_some() { 0.2 } else { 0.4 };
             let col = if at_war(&g, 0, b as usize) {
-                Color::new(1.0, 0.15, 0.15, if dragging { 0.65 } else { 0.4 })
+                Color::new(1.0, 0.15, 0.15, a)
             } else if allied(&g, 0, b as usize) {
-                Color::new(0.2, 1.0, 0.3, if dragging { 0.6 } else { 0.35 })
+                Color::new(0.2, 1.0, 0.3, a)
             } else {
-                Color::new(1.0, 0.9, 0.2, if dragging { 0.6 } else { 0.3 })
+                Color::new(0.85, 0.92, 1.0, a)
             };
             draw_rectangle(p.x - tile_px / 2.0, p.y - tile_px / 2.0, tile_px, tile_px, col);
         }
@@ -380,11 +385,13 @@ async fn main() {
         if let Some(mt) = &g.menu {
             draw_menu(&g, &l, sw, sh, to_screen(mt.anchor));
         }
-        if let Some((enemy, at)) = g.panel {
-            draw_front_panel(&g, &l, sw, sh, enemy as usize, at);
+        draw_tray(&g, &l, sw, sh, tray_scroll, g.panel.map(|p| p.0));
+        if let Some((enemy, _)) = g.panel {
+            draw_panel(&g, &l, sw, sh, enemy as usize);
+            if plus_open {
+                draw_plus_menu(&g, &l, sw, sh, enemy as usize);
+            }
         }
-
-        draw_tray(&g, &l, sw, sh, drag, plus_open);
 
         // bottom bar
         draw_rectangle(0.0, sh - l.bar, sw, l.bar, Color::new(0.1, 0.1, 0.14, 1.0));
@@ -403,14 +410,6 @@ async fn main() {
             ctext(&g.toast, sw / 2.0, ty - l.fs * 1.2, l.fs * 1.1, YELLOW);
         }
         royale::draw(&g, l.fs, l.top, sw, sh);
-        // the card being dragged follows your finger
-        if let Some(i) = drag {
-            if i < g.cards.len() {
-                let s = l.tray - 8.0;
-                draw_card(Rect::new(mx - s / 2.0, my - s / 2.0, s, s), g.cards[i].kind, None, true, 1);
-            }
-        }
-
         next_frame().await;
     }
 }

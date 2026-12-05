@@ -333,14 +333,12 @@ pub fn step(g: &mut Game) {
             .map(|(&k, _)| k)
             .collect();
         for (a, b) in stranded {
-            let f = g.roy.fronts.remove(&(a, b)).unwrap();
-            let a = a as usize;
-            for k in 0..3 {
-                for _ in 0..f.cnt[k] {
-                    if a == 0 {
-                        g.cards.push(Card { kind: k, left: 0.0 });
-                    } else if let Some(&e) = g.roy.nbrs[a].first() {
-                        add_troop(g, a, e as usize, k);
+            let target = g.roy.nbrs[a as usize].first().copied();
+            if let Some(e) = target {
+                let fr = g.roy.fronts.remove(&(a, b)).unwrap();
+                for k in 0..3 {
+                    for _ in 0..fr.cnt[k] {
+                        add_troop(g, a as usize, e as usize, k);
                     }
                 }
             }

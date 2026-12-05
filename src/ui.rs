@@ -43,29 +43,6 @@ pub fn tray_y(l: &Lay, sh: f32) -> f32 {
     sh - l.bar - l.tray
 }
 
-// the "+" square and the cards, left to right
-pub fn tray_rects(l: &Lay, sh: f32, n: usize) -> (Rect, Vec<Rect>) {
-    let s = l.tray - 8.0;
-    let y = tray_y(l, sh) + 4.0;
-    let plus = Rect::new(8.0, y, s, s);
-    let cards = (0..n).map(|i| Rect::new(8.0 + (i as f32 + 1.0) * (s + 6.0), y, s, s)).collect();
-    (plus, cards)
-}
-
-// the three troops you can choose after pressing "+"
-pub fn plus_menu(l: &Lay, sw: f32, sh: f32) -> (Rect, Vec<Rect>) {
-    let bw = (l.fs * 5.6).min((sw - 40.0) / 3.3);
-    let bh = l.fs * 3.2;
-    let gap = l.fs * 0.35;
-    let pw = 3.0 * bw + 2.0 * gap + 2.0 * gap;
-    let ph = bh + gap * 2.0 + l.fs * 1.2;
-    let x0 = 8.0;
-    let y0 = tray_y(l, sh) - ph - 6.0;
-    let panel = Rect::new(x0, y0, pw, ph);
-    let items = (0..3).map(|k| Rect::new(x0 + gap * 2.0 + k as f32 * (bw + gap), y0 + l.fs * 1.2, bw, bh)).collect();
-    (panel, items)
-}
-
 fn kind_color(kind: usize) -> Color {
     match kind {
         0 => Color::new(0.30, 0.45, 0.75, 1.0),
@@ -147,36 +124,6 @@ pub fn ship_rects(g: &Game, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32, fs: f3
     out
 }
 
-// the frontline panel: your troops and the enemy's, as cards side by side
-pub fn draw_front_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize, at: Vec2) {
-    let status = if at_war(g, 0, enemy) { "AT WAR" } else if allied(g, 0, enemy) { "ALLIED" } else { "at peace" };
-    let cs = l.fs * 2.4;
-    let ph = l.fs * 1.6 + (cs + l.fs * 1.3) * 2.0 + l.fs * 0.5;
-    let pw = (l.fs * 22.0).min(sw - 8.0);
-    let x0 = (at.x - pw / 2.0).clamp(4.0, (sw - pw - 4.0).max(4.0));
-    let y0 = (at.y - ph - l.fs).clamp(l.top + 4.0, (sh - l.bar - l.tray - ph - 4.0).max(l.top + 4.0));
-    draw_rectangle(x0, y0, pw, ph, Color::new(0.05, 0.06, 0.1, 0.94));
-    draw_rectangle_lines(x0, y0, pw, ph, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
-    ctext(&format!("Frontline against Bot {} - {}", enemy, status), x0 + pw / 2.0, y0 + l.fs * 0.8, l.fs * 0.9, WHITE);
-    for (row, (label, key)) in [("You", (0u16, enemy as u16)), ("Enemy", (enemy as u16, 0u16))].iter().enumerate() {
-        let y = y0 + l.fs * 1.6 + row as f32 * (cs + l.fs * 1.3);
-        draw_text(label, x0 + 10.0, y + cs * 0.55, l.fs * 0.85, Color::new(0.9, 0.85, 0.6, 1.0));
-        let f = g.roy.fronts.get(key).copied().unwrap_or_default();
-        let mut x = x0 + l.fs * 4.2;
-        let mut any = false;
-        for k in 0..3 {
-            if f.cnt[k] > 0 {
-                any = true;
-                draw_card(Rect::new(x, y, cs, cs), k, None, false, f.cnt[k] as u32);
-                x += cs + 8.0;
-            }
-        }
-        if !any {
-            draw_text("no troops", x, y + cs * 0.55, l.fs * 0.8, GRAY);
-        }
-    }
-}
-
 // the build / diplomacy menu next to a spot on the map
 pub fn draw_menu(g: &Game, l: &Lay, sw: f32, sh: f32, anchor: Vec2) {
     let m = match &g.menu {
@@ -201,40 +148,205 @@ pub fn draw_menu(g: &Game, l: &Lay, sw: f32, sh: f32, anchor: Vec2) {
     }
 }
 
-// the tray: "+" to train a troop, and the cards of troops in training
-pub fn draw_tray(g: &Game, l: &Lay, sw: f32, sh: f32, drag: Option<usize>, plus_open: bool) {
+
+// ---- the frontlines at the bottom of the screen ----
+
+// your frontlines: one per nation you share a border with, in a steady order
+pub fn fronts_list(g: &Game) -> Vec<u16> {
+    let mut v = g.roy.nbrs[0].clone();
+    v.sort();
+    v
+}
+
+pub fn tray_rects(l: &Lay, sh: f32, n: usize, scroll: f32) -> Vec<Rect> {
+    let s = l.tray - 8.0;
+    let y = tray_y(l, sh) + 4.0;
+    (0..n).map(|i| Rect::new(8.0 - scroll + i as f32 * (s + 6.0), y, s, s)).collect()
+}
+
+pub fn tray_max_scroll(l: &Lay, sw: f32, n: usize) -> f32 {
+    let s = l.tray - 8.0;
+    (n as f32 * (s + 6.0) + 8.0 - sw).max(0.0)
+}
+
+fn status_color(g: &Game, e: usize) -> Color {
+    if at_war(g, 0, e) {
+        Color::new(1.0, 0.25, 0.25, 1.0)
+    } else if allied(g, 0, e) {
+        Color::new(0.3, 1.0, 0.4, 1.0)
+    } else {
+        Color::new(0.85, 0.92, 1.0, 1.0)
+    }
+}
+
+fn troops_on(g: &Game, a: usize, b: usize) -> u32 {
+    g.roy.fronts.get(&(a as u16, b as u16)).map_or(0, |f| f.total())
+}
+
+// the tray: one square for each of your frontlines
+pub fn draw_tray(g: &Game, l: &Lay, sw: f32, sh: f32, scroll: f32, selected: Option<u16>) {
     let ty = tray_y(l, sh);
     draw_rectangle(0.0, ty, sw, l.tray, Color::new(0.07, 0.08, 0.12, 0.96));
-    let (plus_r, card_r) = tray_rects(l, sh, g.cards.len());
-    let can_train = g.roy.started && g.roy.players[0].mil_done > 0;
-    draw_rectangle(plus_r.x, plus_r.y, plus_r.w, plus_r.h, if can_train { Color::new(0.22, 0.32, 0.5, 1.0) } else { Color::new(0.2, 0.2, 0.23, 1.0) });
-    draw_rectangle_lines(plus_r.x, plus_r.y, plus_r.w, plus_r.h, 2.0, WHITE);
-    ctext("+", plus_r.x + plus_r.w / 2.0, plus_r.y + plus_r.h / 2.0, plus_r.h * 0.8, WHITE);
-    for (i, r) in card_r.iter().enumerate() {
-        if drag == Some(i) {
+    let list = fronts_list(g);
+    if list.is_empty() {
+        let hint = if g.roy.started { "No frontlines yet: your land does not touch another nation" } else { "Choose where to start on the map" };
+        draw_text(hint, 14.0, ty + l.tray * 0.58, l.fs * 0.85, GRAY);
+        return;
+    }
+    for (i, r) in tray_rects(l, sh, list.len(), scroll).iter().enumerate() {
+        if r.x + r.w < 0.0 || r.x > sw {
             continue;
         }
-        let c = &g.cards[i];
-        let p = 1.0 - c.left / TRAIN_TIME[c.kind];
-        draw_card(*r, c.kind, if c.left > 0.0 { Some(p) } else { None }, c.left <= 0.0, 1);
+        let e = list[i] as usize;
+        let sel = selected == Some(list[i]);
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.13, 0.15, 0.22, 1.0));
+        draw_rectangle(r.x + 3.0, r.y + 3.0, r.w - 6.0, r.h * 0.14, crate::royale::owner_color(g, e));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, if sel { 5.0 } else { 3.0 }, if sel { WHITE } else { status_color(g, e) });
+        ctext(&format!("Bot {}", e), r.x + r.w / 2.0, r.y + r.h * 0.42, l.fs * 0.9, WHITE);
+        ctext(&format!("{} vs {}", troops_on(g, 0, e), troops_on(g, e, 0)), r.x + r.w / 2.0, r.y + r.h * 0.74, l.fs * 0.75, Color::new(0.85, 0.9, 0.7, 1.0));
     }
-    if g.roy.started && !can_train && g.cards.is_empty() {
-        draw_text("Build a Military Factory, then press + to train troops", plus_r.x + plus_r.w + 14.0, plus_r.y + plus_r.h * 0.58, l.fs * 0.8, GRAY);
-    } else if g.cards.iter().any(|c| c.left <= 0.0) && drag.is_none() {
-        draw_text("Drag a ready card onto a frontline", card_r.last().map_or(0.0, |r| r.x + r.w) + 14.0, plus_r.y + plus_r.h * 0.58, l.fs * 0.8, YELLOW);
-    }
-    if plus_open {
-        let (panel, items) = plus_menu(l, sw, sh);
-        draw_rectangle(panel.x, panel.y, panel.w, panel.h, Color::new(0.05, 0.06, 0.1, 0.95));
-        draw_rectangle_lines(panel.x, panel.y, panel.w, panel.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
-        ctext(&format!("Train a troop ({:.0} stars)", g.roy.players[0].stars), panel.x + panel.w / 2.0, panel.y + l.fs * 0.65, l.fs * 0.85, WHITE);
-        for (k, r) in items.iter().enumerate() {
-            let ok = g.roy.players[0].stars >= STAR_COST[k];
-            draw_rectangle(r.x, r.y, r.w, r.h, if ok { Color::new(0.22, 0.30, 0.45, 1.0) } else { Color::new(0.2, 0.2, 0.22, 1.0) });
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.75, 0.8, 0.95, 0.8));
-            let fg = if ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
-            ctext(KIND_NAMES[k], r.x + r.w / 2.0, r.y + r.h * 0.35, l.fs * 0.85, fg);
-            ctext(&format!("{} stars", STAR_COST[k] as i32), r.x + r.w / 2.0, r.y + r.h * 0.7, l.fs * 0.75, fg);
+}
+
+pub struct PanelGeo {
+    pub panel: Rect,
+    pub plus: Rect, // the "+" beside your troops: train a troop for this frontline
+}
+
+pub fn panel_geo(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) -> PanelGeo {
+    let cs = l.fs * 2.0;
+    let ph = l.fs * 1.6 + (cs + l.fs * 0.9) * 2.0 + l.fs * 0.3;
+    let pw = (l.fs * 34.0).min(sw - 16.0);
+    let (x0, y0) = (8.0, tray_y(l, sh) - ph - 6.0);
+    let f = g.roy.fronts.get(&(0, enemy as u16)).copied().unwrap_or_default();
+    let n_cards = (0..3).filter(|&k| f.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count();
+    let plus = Rect::new(x0 + l.fs * 4.0 + n_cards as f32 * (cs + 8.0), y0 + l.fs * 1.6, cs, cs);
+    PanelGeo { panel: Rect::new(x0, y0, pw, ph), plus }
+}
+
+// the selected frontline: your troops (with training ones and a "+"), and the enemy's troops
+pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
+    let gp = panel_geo(g, l, sw, sh, enemy);
+    let (p, cs) = (gp.panel, l.fs * 2.0);
+    let status = if at_war(g, 0, enemy) { "AT WAR" } else if allied(g, 0, enemy) { "ALLIED" } else { "at peace" };
+    draw_rectangle(p.x, p.y, p.w, p.h, Color::new(0.05, 0.06, 0.1, 0.95));
+    draw_rectangle_lines(p.x, p.y, p.w, p.h, 3.0, status_color(g, enemy));
+    ctext(&format!("Frontline against Bot {} - {}      Stars {:.0}", enemy, status, g.roy.players[0].stars), p.x + p.w / 2.0, p.y + l.fs * 0.8, l.fs * 0.9, WHITE);
+    // you
+    let y = p.y + l.fs * 1.6;
+    draw_text("You", p.x + 10.0, y + cs * 0.62, l.fs * 0.85, Color::new(0.9, 0.85, 0.6, 1.0));
+    let f = g.roy.fronts.get(&(0, enemy as u16)).copied().unwrap_or_default();
+    let mut x = p.x + l.fs * 4.0;
+    for k in 0..3 {
+        if f.cnt[k] > 0 {
+            draw_card(Rect::new(x, y, cs, cs), k, None, false, f.cnt[k] as u32);
+            x += cs + 8.0;
         }
     }
+    for c in g.cards.iter().filter(|c| c.enemy as usize == enemy) {
+        draw_card(Rect::new(x, y, cs, cs), c.kind, Some(1.0 - c.left / TRAIN_TIME[c.kind]), false, 1);
+        x += cs + 8.0;
+    }
+    let can = g.roy.players[0].mil_done > 0;
+    let r = gp.plus;
+    draw_rectangle(r.x, r.y, r.w, r.h, if can { Color::new(0.22, 0.32, 0.5, 1.0) } else { Color::new(0.2, 0.2, 0.23, 1.0) });
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, WHITE);
+    ctext("+", r.x + r.w / 2.0, r.y + r.h / 2.0, r.h * 0.85, WHITE);
+    if !can {
+        draw_text("needs a finished Military Factory", r.x + r.w + 12.0, r.y + r.h * 0.62, l.fs * 0.75, GRAY);
+    }
+    // the enemy
+    let y2 = y + cs + l.fs * 0.9;
+    draw_text("Enemy", p.x + 10.0, y2 + cs * 0.62, l.fs * 0.85, Color::new(0.9, 0.85, 0.6, 1.0));
+    let fe = g.roy.fronts.get(&(enemy as u16, 0)).copied().unwrap_or_default();
+    let mut x = p.x + l.fs * 4.0;
+    let mut any = false;
+    for k in 0..3 {
+        if fe.cnt[k] > 0 {
+            any = true;
+            draw_card(Rect::new(x, y2, cs, cs), k, None, false, fe.cnt[k] as u32);
+            x += cs + 8.0;
+        }
+    }
+    if !any {
+        draw_text("no troops", x, y2 + cs * 0.62, l.fs * 0.8, GRAY);
+    }
+}
+
+// the three troops you can pick after pressing the "+"
+pub fn plus_menu(l: &Lay, sw: f32, plus: Rect) -> (Rect, Vec<Rect>) {
+    let bw = (l.fs * 5.6).min((sw - 40.0) / 3.3);
+    let bh = l.fs * 3.0;
+    let gap = l.fs * 0.35;
+    let pw = 3.0 * bw + 4.0 * gap;
+    let ph = bh + gap * 2.0 + l.fs * 1.2;
+    let x0 = plus.x.clamp(4.0, (sw - pw - 4.0).max(4.0));
+    let y0 = plus.y - ph - 8.0;
+    let items = (0..3).map(|k| Rect::new(x0 + gap * 2.0 + k as f32 * (bw + gap), y0 + l.fs * 1.2, bw, bh)).collect();
+    (Rect::new(x0, y0, pw, ph), items)
+}
+
+pub fn draw_plus_menu(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
+    let gp = panel_geo(g, l, sw, sh, enemy);
+    let (panel, items) = plus_menu(l, sw, gp.plus);
+    draw_rectangle(panel.x, panel.y, panel.w, panel.h, Color::new(0.05, 0.06, 0.1, 0.97));
+    draw_rectangle_lines(panel.x, panel.y, panel.w, panel.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
+    ctext(&format!("Train a troop for this frontline ({:.0} stars)", g.roy.players[0].stars), panel.x + panel.w / 2.0, panel.y + l.fs * 0.65, l.fs * 0.8, WHITE);
+    for (k, r) in items.iter().enumerate() {
+        let ok = g.roy.players[0].stars >= STAR_COST[k];
+        draw_rectangle(r.x, r.y, r.w, r.h, if ok { Color::new(0.22, 0.30, 0.45, 1.0) } else { Color::new(0.2, 0.2, 0.22, 1.0) });
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.75, 0.8, 0.95, 0.8));
+        let fg = if ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
+        ctext(KIND_NAMES[k], r.x + r.w / 2.0, r.y + r.h * 0.35, l.fs * 0.85, fg);
+        ctext(&format!("{} stars", STAR_COST[k] as i32), r.x + r.w / 2.0, r.y + r.h * 0.7, l.fs * 0.75, fg);
+    }
+}
+
+// look at one of your frontlines: centre the camera on its band, in the map area above the panel
+pub fn frame_front(g: &mut Game, l: &Lay, enemy: u16, sw: f32, cam: &mut Vec2, zoom: &mut f32) {
+    crate::front::compute_band(g);
+    let (mut lo, mut hi) = (vec2(f32::MAX, f32::MAX), vec2(f32::MIN, f32::MIN));
+    let mut n = 0;
+    for &(c, b) in &g.band {
+        if b == enemy {
+            let p = g.cells.pos(c as usize);
+            lo = lo.min(p);
+            hi = hi.max(p);
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return;
+    }
+    let panel_h = l.fs * 7.4 + 14.0;
+    let view_h = (l.avail_h - panel_h).max(l.avail_h * 0.4);
+    let (w, h) = ((hi.x - lo.x).max(60.0), (hi.y - lo.y).max(60.0));
+    *zoom = ((sw * 0.8 / w).min(view_h * 0.8 / h) / l.base).clamp(3.0, 24.0);
+    let scale = l.base * *zoom;
+    let center = (lo + hi) / 2.0;
+    let vis_mid = l.top + view_h / 2.0;
+    let mid = l.top + l.avail_h / 2.0;
+    *cam = vec2(center.x, center.y - (vis_mid - mid) / scale);
+}
+
+
+// the title screen; returns true when PLAY was pressed
+pub fn title_screen(g: &Game, l: &Lay, sw: f32, sh: f32, mouse: Vec2) -> bool {
+    clear_background(Color::new(0.05, 0.05, 0.08, 1.0));
+    let sc = (sw / MW as f32).min(sh / MH as f32);
+    draw_texture_ex(
+        &g.tex,
+        sw / 2.0 - MW as f32 * sc / 2.0,
+        sh / 2.0 - MH as f32 * sc / 2.0,
+        Color::new(0.35, 0.35, 0.4, 1.0),
+        DrawTextureParams { dest_size: Some(vec2(MW as f32 * sc, MH as f32 * sc)), ..Default::default() },
+    );
+    ctext("WORLD CONQUEST", sw / 2.0, sh * 0.2, l.fs * 2.6, WHITE);
+    ctext("Pick your capital, build factories, train troops,", sw / 2.0, sh * 0.31, l.fs * 0.9, GRAY);
+    ctext("hold your frontlines and outlast 500 rival nations.", sw / 2.0, sh * 0.31 + l.fs * 1.2, l.fs * 0.9, GRAY);
+    let (bw, bh) = ((sw * 0.7).min(l.fs * 20.0), l.fs * 3.6);
+    let (x, y) = (sw / 2.0 - bw / 2.0, sh * 0.55);
+    draw_rectangle(x, y, bw, bh, Color::new(0.2, 0.28, 0.45, 0.95));
+    draw_rectangle_lines(x, y, bw, bh, 3.0, Color::new(0.75, 0.8, 0.95, 1.0));
+    ctext("PLAY", sw / 2.0, y + bh / 2.0, l.fs * 1.7, WHITE);
+    is_mouse_button_pressed(MouseButton::Left) && mouse.x >= x && mouse.x <= x + bw && mouse.y >= y && mouse.y <= y + bh
 }
