@@ -36,15 +36,15 @@ pub const BUILD_COST: [f32; 3] = [10.0, 15.0, 20.0]; // stars
 pub const BUILD_TIME: [u32; 3] = [30, 60, 80]; // ticks to finish
 pub const MAX_STACK: usize = 3; // ships of one player per water tile
 
-// ---- units: 0 Infantry, 1 Artillery, 2 Tank (frontline troops), 3 Destroyer, 4 Carrier, 5 Submarine (ships) ----
-pub const KIND_NAMES: [&str; 6] = ["Infantry", "Artillery", "Tank", "Destroyer", "Aircraft Carrier", "Submarine"];
-pub const KIND_LETTER: [&str; 6] = ["I", "A", "T", "D", "C", "S"];
-pub const STAR_COST: [f32; 6] = [5.0, 8.0, 12.0, 10.0, 18.0, 12.0];
-pub const HP: [f32; 6] = [10.0, 10.0, 10.0, 14.0, 22.0, 12.0];
-pub const ATK: [f32; 6] = [1.0, 1.6, 1.4, 1.2, 1.0, 1.8];
-pub const DEF: [f32; 6] = [1.0, 0.6, 1.3, 1.1, 1.6, 0.6];
-pub const SPD: [f32; 6] = [1.0, 0.8, 1.6, 1.4, 0.7, 1.0];
-pub const TRAIN_TIME: [f32; 3] = [40.0, 60.0, 80.0]; // ticks to train a troop with one military factory
+// ---- units: 0 Infantry & Artillery, 1 Tank (frontline troops), 2 Destroyer, 3 Carrier, 4 Submarine (ships) ----
+pub const KIND_NAMES: [&str; 5] = ["Infantry & Artillery", "Tank", "Destroyer", "Aircraft Carrier", "Submarine"];
+pub const KIND_LETTER: [&str; 5] = ["IA", "T", "D", "C", "S"];
+pub const STAR_COST: [f32; 5] = [20.0, 40.0, 10.0, 18.0, 12.0];
+pub const HP: [f32; 5] = [10.0, 14.0, 14.0, 22.0, 12.0];
+pub const ATK: [f32; 5] = [1.3, 2.0, 1.2, 1.0, 1.8];
+pub const DEF: [f32; 5] = [0.85, 1.8, 1.1, 1.6, 0.6];
+pub const SPD: [f32; 5] = [1.0, 1.6, 1.4, 0.7, 1.0];
+pub const TRAIN_TIME: [f32; 2] = [50.0, 90.0]; // ticks to train a troop with one military factory
 pub const MAX_CARDS: usize = 8;
 
 // narrow straits inside one landmass (lon,lat segments): small tiles on opposite sides are not linked

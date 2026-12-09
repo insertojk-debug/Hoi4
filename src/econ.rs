@@ -172,11 +172,11 @@ impl Game {
                 }
                 MenuInfo {
                     header: format!("{}{} - build ships ({:.0} stars)", cap, name, stars),
-                    items: (3..6)
+                    items: (2..5)
                         .map(|k| Item {
                             title: KIND_NAMES[k].to_string(),
                             line2: format!("{} stars", STAR_COST[k] as i32),
-                            line3: ["balanced", "tough, slow", "strong attack"][k - 3].to_string(),
+                            line3: ["balanced", "tough, slow", "strong attack"][k - 2].to_string(),
                             ok: stars >= STAR_COST[k],
                         })
                         .collect(),
@@ -226,8 +226,8 @@ impl Game {
         let m = MenuT { slot, nation: 0, anchor: macroquad::prelude::vec2(0.0, 0.0) };
         match self.menu_content(&m).action {
             2 => {
-                self.recruit_ship(0, slot, idx + 3)?;
-                Ok(format!("{} trained", KIND_NAMES[idx + 3]))
+                self.recruit_ship(0, slot, idx + 2)?;
+                Ok(format!("{} trained", KIND_NAMES[idx + 2]))
             }
             _ => {
                 self.start_build(0, slot, idx)?;

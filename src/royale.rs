@@ -157,7 +157,7 @@ pub fn init(g: &mut Game) {
             hsv(h, 0.45 + 0.45 * rand::gen_range(0.0f32, 1.0), 0.55 + 0.35 * rand::gen_range(0.0f32, 1.0))
         };
         let roll = rand::gen_range(0, 100);
-        let kind = if roll < 60 { 0 } else if roll < 85 { 1 } else { 2 };
+        let kind = if roll < 70 { 0 } else { 1 };
         r.players.push(Player {
             stars: START_STARS,
             land: 0,

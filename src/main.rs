@@ -103,7 +103,7 @@ async fn main() {
             pinch_prev = None;
             if is_mouse_button_pressed(MouseButton::Left) {
                 let geo = g.panel.map(|(e, _)| panel_geo(&g, &l, sw, sh, e as usize));
-                let pm = geo.as_ref().map(|gp| plus_menu(&l, sw, gp.plus));
+                let pm = geo.as_ref().map(|gp| plus_popup(&l, sw, gp));
                 let menu_geo = g.menu.as_ref().map(|m| {
                     let info = g.menu_content(m);
                     let hw = measure_text(&info.header, None, (l.fs * 0.9) as u16, 1.0).width + l.fs;
@@ -112,17 +112,19 @@ async fn main() {
                 });
                 if g.roy.over.is_some() {
                     screen = 0;
-                } else if plus_open && pm.as_ref().map_or(false, |p| p.0.contains(mouse)) {
-                    // choosing which troop to train for the selected frontline
+                } else if plus_open && pm.as_ref().map_or(false, |p| p.popup.contains(mouse)) {
+                    // the troop box stays open so you can keep tapping; only the X closes it
+                    let p = pm.unwrap();
                     let enemy = g.panel.map_or(0, |p| p.0 as usize);
-                    for (k, r) in pm.unwrap().1.iter().enumerate() {
-                        if r.contains(mouse) {
-                            match g.train_start(k, enemy) {
-                                Ok(()) => {
-                                    g.say(&format!("Training {} for the frontline against Bot {}", KIND_NAMES[k], enemy));
-                                    plus_open = false;
+                    if p.close.contains(mouse) {
+                        plus_open = false;
+                    } else {
+                        for (k, r) in p.items.iter().enumerate() {
+                            if r.contains(mouse) {
+                                match g.train_start(k, enemy) {
+                                    Ok(()) => g.say(&format!("Training {}", KIND_NAMES[k])),
+                                    Err(e) => g.say(e),
                                 }
-                                Err(e) => g.say(e),
                             }
                         }
                     }
@@ -142,7 +144,9 @@ async fn main() {
                 } else if geo.as_ref().map_or(false, |gp| gp.panel.contains(mouse)) {
                     // inside the frontline panel: the "+" asks which troop to train
                     let gp = geo.unwrap();
-                    plus_open = if gp.plus.contains(mouse) { !plus_open } else { false };
+                    if gp.plus.contains(mouse) {
+                        plus_open = !plus_open;
+                    }
                 } else if my > ty && my < sh - l.bar {
                     g.menu = None;
                     plus_open = false;
@@ -389,7 +393,7 @@ async fn main() {
         if let Some((enemy, _)) = g.panel {
             draw_panel(&g, &l, sw, sh, enemy as usize);
             if plus_open {
-                draw_plus_menu(&g, &l, sw, sh, enemy as usize);
+                draw_plus_popup(&g, &l, sw, sh, enemy as usize);
             }
         }
 

@@ -46,7 +46,6 @@ pub fn tray_y(l: &Lay, sh: f32) -> f32 {
 fn kind_color(kind: usize) -> Color {
     match kind {
         0 => Color::new(0.30, 0.45, 0.75, 1.0),
-        1 => Color::new(0.75, 0.45, 0.25, 1.0),
         _ => Color::new(0.35, 0.65, 0.40, 1.0),
     }
 }
@@ -218,7 +217,7 @@ pub fn panel_geo(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) -> PanelGeo 
     let pw = (l.fs * 34.0).min(sw - 16.0);
     let (x0, y0) = (8.0, tray_y(l, sh) - ph - 6.0);
     let f = g.roy.fronts.get(&(0, enemy as u16)).copied().unwrap_or_default();
-    let n_cards = (0..3).filter(|&k| f.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count();
+    let n_cards = (0..2).filter(|&k| f.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count();
     let plus = Rect::new(x0 + l.fs * 4.0 + n_cards as f32 * (cs + 8.0), y0 + l.fs * 1.6, cs, cs);
     PanelGeo { panel: Rect::new(x0, y0, pw, ph), plus }
 }
@@ -236,7 +235,7 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     draw_text("You", p.x + 10.0, y + cs * 0.62, l.fs * 0.85, Color::new(0.9, 0.85, 0.6, 1.0));
     let f = g.roy.fronts.get(&(0, enemy as u16)).copied().unwrap_or_default();
     let mut x = p.x + l.fs * 4.0;
-    for k in 0..3 {
+    for k in 0..2 {
         if f.cnt[k] > 0 {
             draw_card(Rect::new(x, y, cs, cs), k, None, false, f.cnt[k] as u32);
             x += cs + 8.0;
@@ -260,7 +259,7 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     let fe = g.roy.fronts.get(&(enemy as u16, 0)).copied().unwrap_or_default();
     let mut x = p.x + l.fs * 4.0;
     let mut any = false;
-    for k in 0..3 {
+    for k in 0..2 {
         if fe.cnt[k] > 0 {
             any = true;
             draw_card(Rect::new(x, y2, cs, cs), k, None, false, fe.cnt[k] as u32);
@@ -269,35 +268,6 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     }
     if !any {
         draw_text("no troops", x, y2 + cs * 0.62, l.fs * 0.8, GRAY);
-    }
-}
-
-// the three troops you can pick after pressing the "+"
-pub fn plus_menu(l: &Lay, sw: f32, plus: Rect) -> (Rect, Vec<Rect>) {
-    let bw = (l.fs * 5.6).min((sw - 40.0) / 3.3);
-    let bh = l.fs * 3.0;
-    let gap = l.fs * 0.35;
-    let pw = 3.0 * bw + 4.0 * gap;
-    let ph = bh + gap * 2.0 + l.fs * 1.2;
-    let x0 = plus.x.clamp(4.0, (sw - pw - 4.0).max(4.0));
-    let y0 = plus.y - ph - 8.0;
-    let items = (0..3).map(|k| Rect::new(x0 + gap * 2.0 + k as f32 * (bw + gap), y0 + l.fs * 1.2, bw, bh)).collect();
-    (Rect::new(x0, y0, pw, ph), items)
-}
-
-pub fn draw_plus_menu(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
-    let gp = panel_geo(g, l, sw, sh, enemy);
-    let (panel, items) = plus_menu(l, sw, gp.plus);
-    draw_rectangle(panel.x, panel.y, panel.w, panel.h, Color::new(0.05, 0.06, 0.1, 0.97));
-    draw_rectangle_lines(panel.x, panel.y, panel.w, panel.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
-    ctext(&format!("Train a troop for this frontline ({:.0} stars)", g.roy.players[0].stars), panel.x + panel.w / 2.0, panel.y + l.fs * 0.65, l.fs * 0.8, WHITE);
-    for (k, r) in items.iter().enumerate() {
-        let ok = g.roy.players[0].stars >= STAR_COST[k];
-        draw_rectangle(r.x, r.y, r.w, r.h, if ok { Color::new(0.22, 0.30, 0.45, 1.0) } else { Color::new(0.2, 0.2, 0.22, 1.0) });
-        draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.75, 0.8, 0.95, 0.8));
-        let fg = if ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
-        ctext(KIND_NAMES[k], r.x + r.w / 2.0, r.y + r.h * 0.35, l.fs * 0.85, fg);
-        ctext(&format!("{} stars", STAR_COST[k] as i32), r.x + r.w / 2.0, r.y + r.h * 0.7, l.fs * 0.75, fg);
     }
 }
 
@@ -349,4 +319,48 @@ pub fn title_screen(g: &Game, l: &Lay, sw: f32, sh: f32, mouse: Vec2) -> bool {
     draw_rectangle_lines(x, y, bw, bh, 3.0, Color::new(0.75, 0.8, 0.95, 1.0));
     ctext("PLAY", sw / 2.0, y + bh / 2.0, l.fs * 1.7, WHITE);
     is_mouse_button_pressed(MouseButton::Left) && mouse.x >= x && mouse.x <= x + bw && mouse.y >= y && mouse.y <= y + bh
+}
+
+// the box that opens to the right of a frontline's "+": pick a troop as often as you like, close it with the X
+pub struct PopupGeo {
+    pub popup: Rect,
+    pub close: Rect,
+    pub items: [Rect; 2],
+}
+
+pub fn plus_popup(l: &Lay, sw: f32, gp: &PanelGeo) -> PopupGeo {
+    let pw = (l.fs * 13.5).min(sw - 16.0);
+    let (tb, bh, gap) = (l.fs * 1.3, l.fs * 2.3, 6.0);
+    let ph = tb + 2.0 * bh + 3.0 * gap;
+    let x0 = (gp.plus.x + gp.plus.w + 10.0).min(sw - pw - 4.0).max(4.0);
+    let y0 = gp.panel.y + l.fs * 0.3;
+    PopupGeo {
+        popup: Rect::new(x0, y0, pw, ph),
+        close: Rect::new(x0 + pw - tb, y0, tb, tb),
+        items: [
+            Rect::new(x0 + gap, y0 + tb + gap, pw - 2.0 * gap, bh),
+            Rect::new(x0 + gap, y0 + tb + 2.0 * gap + bh, pw - 2.0 * gap, bh),
+        ],
+    }
+}
+
+pub fn draw_plus_popup(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
+    let gp = panel_geo(g, l, sw, sh, enemy);
+    let pg = plus_popup(l, sw, &gp);
+    let p = pg.popup;
+    draw_rectangle(p.x, p.y, p.w, p.h, Color::new(0.05, 0.06, 0.1, 0.97));
+    draw_rectangle_lines(p.x, p.y, p.w, p.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
+    draw_text(&format!("Train   Stars {:.0}", g.roy.players[0].stars), p.x + 10.0, p.y + l.fs * 0.95, l.fs * 0.85, WHITE);
+    let c = pg.close;
+    draw_rectangle(c.x, c.y, c.w, c.h, Color::new(0.6, 0.15, 0.15, 1.0));
+    draw_rectangle_lines(c.x, c.y, c.w, c.h, 2.0, WHITE);
+    ctext("X", c.x + c.w / 2.0, c.y + c.h / 2.0, c.h * 0.75, WHITE);
+    for (k, r) in pg.items.iter().enumerate() {
+        let ok = g.roy.players[0].stars >= STAR_COST[k];
+        draw_rectangle(r.x, r.y, r.w, r.h, if ok { Color::new(0.22, 0.30, 0.45, 1.0) } else { Color::new(0.2, 0.2, 0.22, 1.0) });
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.75, 0.8, 0.95, 0.8));
+        let fg = if ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
+        ctext(KIND_NAMES[k], r.x + r.w / 2.0, r.y + r.h * 0.34, l.fs * 0.85, fg);
+        ctext(&format!("{} stars", STAR_COST[k] as i32), r.x + r.w / 2.0, r.y + r.h * 0.72, l.fs * 0.75, fg);
+    }
 }

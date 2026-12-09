@@ -48,16 +48,16 @@ impl BSet {
 // ---- troops standing on one border (owner's side) ----
 #[derive(Clone, Copy, Default)]
 pub struct Front {
-    pub cnt: [u16; 3],
-    pub hp: [f32; 3],
+    pub cnt: [u16; 2],
+    pub hp: [f32; 2],
 }
 
 impl Front {
     pub fn power(&self) -> f32 {
-        (0..3).map(|k| self.hp[k] * ATK[k]).sum()
+        (0..2).map(|k| self.hp[k] * ATK[k]).sum()
     }
     pub fn defense(&self) -> f32 {
-        (0..3).map(|k| self.hp[k] * DEF[k]).sum()
+        (0..2).map(|k| self.hp[k] * DEF[k]).sum()
     }
     pub fn total(&self) -> u32 {
         self.cnt.iter().map(|&c| c as u32).sum()
@@ -68,7 +68,7 @@ impl Front {
         if tot <= 0.0 {
             return;
         }
-        for k in 0..3 {
+        for k in 0..2 {
             self.hp[k] = (self.hp[k] - dmg * self.hp[k] / tot).max(0.0);
             self.cnt[k] = if self.hp[k] < 0.5 { 0 } else { (self.hp[k] / HP[k]).ceil() as u16 };
             if self.cnt[k] == 0 {
@@ -336,7 +336,7 @@ pub fn step(g: &mut Game) {
             let target = g.roy.nbrs[a as usize].first().copied();
             if let Some(e) = target {
                 let fr = g.roy.fronts.remove(&(a, b)).unwrap();
-                for k in 0..3 {
+                for k in 0..2 {
                     for _ in 0..fr.cnt[k] {
                         add_troop(g, a as usize, e as usize, k);
                     }
