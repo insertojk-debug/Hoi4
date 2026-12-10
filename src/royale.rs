@@ -39,6 +39,7 @@ pub struct Royale {
     pub total_land: u32,
     pub war_with: Vec<Vec<u16>>,
     pub ally_with: Vec<Vec<u16>>,
+    pub pending: Vec<(u16, u16, u32)>, // declared wars waiting to begin: attacker, defender, tick it was declared
 }
 
 impl Royale {
@@ -61,6 +62,7 @@ impl Royale {
             total_land: 1,
             war_with: vec![],
             ally_with: vec![],
+            pending: vec![],
         }
     }
 }
@@ -346,6 +348,7 @@ pub fn step(g: &mut Game) {
         }
     }
     crate::ai::step(g);
+    crate::diplo::step_pending(g);
     crate::diplo::ai_step(g);
     crate::front::step(g);
     crate::units::step(g);
@@ -394,6 +397,20 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
         let badge = format!("At war with {}   Allied with {}", r.war_with[0].len(), r.ally_with[0].len());
         draw_rectangle(0.0, top, fs * 14.0, fs * 1.1, Color::new(0.05, 0.06, 0.1, 0.7));
         draw_text(&badge, fs * 0.4, top + fs * 0.8, fs * 0.8, Color::new(0.9, 0.85, 0.6, 1.0));
+        // declared wars that involve you, with the time left before they begin
+        let mut ny = top + fs * 1.2;
+        for &(a, d, t0) in r.pending.iter().filter(|p| p.0 == 0 || p.1 == 0) {
+            let left = crate::diplo::secs_left(g, t0);
+            let (msg, col) = if d == 0 {
+                (format!("Bot {} declared war on you - it begins in {}s - prepare!", a, left), Color::new(1.0, 0.45, 0.4, 1.0))
+            } else {
+                (format!("You declared war on Bot {} - it begins in {}s", d, left), Color::new(1.0, 0.75, 0.3, 1.0))
+            };
+            let w = measure_text(&msg, None, (fs * 0.8) as u16, 1.0).width + fs * 0.8;
+            draw_rectangle(0.0, ny, w, fs * 1.0, Color::new(0.1, 0.03, 0.03, 0.85));
+            draw_text(&msg, fs * 0.4, ny + fs * 0.75, fs * 0.8, col);
+            ny += fs * 1.05;
+        }
         let (w, rh) = (fs * 7.5, fs * 1.2);
         let x = sw - w - 8.0;
         draw_rectangle(x, top + 8.0, w, rh * r.top.len() as f32 + 10.0, Color::new(0.05, 0.06, 0.1, 0.75));

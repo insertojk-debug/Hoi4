@@ -1,10 +1,12 @@
 use macroquad::prelude::*;
 
 use crate::game::*;
+use crate::world::SPEEDS;
 use crate::royale::PLAYERS;
 
 const WAR_START: u32 = 2200; // bots declare no wars before this tick
 const PLAYER_GRACE: u32 = 4000; // ...and none against you before this one
+pub const WAR_DELAY: u32 = 200; // a declared war begins after this many ticks: 20 seconds at the starting speed (x2)
 
 pub fn at_war(g: &Game, a: usize, b: usize) -> bool {
     a != b && a < PLAYERS && b < PLAYERS && g.roy.war_with[a].contains(&(b as u16))
@@ -34,13 +36,65 @@ pub fn appetite(g: &Game) -> f32 {
     ((g.roy.alive as f32 - 40.0) / 460.0).clamp(0.05, 1.0)
 }
 
+// seconds (at the current game speed) until a war declared at tick t0 begins
+pub fn secs_left(g: &Game, t0: u32) -> u32 {
+    let left = (t0 + WAR_DELAY).saturating_sub(g.roy.tick);
+    (left as f32 * 0.2 / SPEEDS[g.speed_i]).ceil() as u32
+}
+
+// a war that has been declared but has not begun yet: when it was declared, if there is one
+pub fn pending_since(g: &Game, a: usize, b: usize) -> Option<u32> {
+    g.roy.pending.iter().find(|p| (p.0 as usize == a && p.1 as usize == b) || (p.0 as usize == b && p.1 as usize == a)).map(|p| p.2)
+}
+
+// the nations that are about to go to war with i (either side of a declaration)
+pub fn pending_foes(g: &Game, i: usize) -> Vec<usize> {
+    g.roy
+        .pending
+        .iter()
+        .filter_map(|p| if p.0 as usize == i { Some(p.1 as usize) } else if p.1 as usize == i { Some(p.0 as usize) } else { None })
+        .collect()
+}
+
+// declaring war does not start it: both sides get 20 seconds to prepare first
 pub fn declare_war(g: &mut Game, a: usize, b: usize) {
-    del(&mut g.roy.ally_with[a], b); // attacking an ally breaks the alliance
+    if at_war(g, a, b) || pending_since(g, a, b).is_some() {
+        return;
+    }
+    del(&mut g.roy.ally_with[a], b); // attacking an ally breaks the alliance at once
     del(&mut g.roy.ally_with[b], a);
+    let t = g.roy.tick;
+    g.roy.pending.push((a as u16, b as u16, t));
+    let secs = secs_left(g, t);
+    if b == 0 {
+        g.say(&format!("Bot {} declared war on you! It begins in {}s - prepare!", a, secs));
+    } else if a == 0 {
+        g.say(&format!("War declared on Bot {} - it begins in {}s", b, secs));
+    }
+}
+
+fn start_war(g: &mut Game, a: usize, b: usize) {
     add(&mut g.roy.war_with[a], b);
     add(&mut g.roy.war_with[b], a);
-    if b == 0 {
-        g.say(&format!("Bot {} declared war on you!", a));
+    if a == 0 || b == 0 {
+        let other = if a == 0 { b } else { a };
+        g.say(&format!("The war with Bot {} has begun!", other));
+    }
+}
+
+// every tick: declared wars whose time is up now begin
+pub fn step_pending(g: &mut Game) {
+    if g.roy.pending.is_empty() {
+        return;
+    }
+    let t = g.roy.tick;
+    let due: Vec<(u16, u16, u32)> = g.roy.pending.iter().copied().filter(|p| t >= p.2 + WAR_DELAY).collect();
+    g.roy.pending.retain(|p| t < p.2 + WAR_DELAY);
+    for (a, b, _) in due {
+        let (a, b) = (a as usize, b as usize);
+        if g.roy.players[a].alive && g.roy.players[b].alive && !at_war(g, a, b) {
+            start_war(g, a, b);
+        }
     }
 }
 
@@ -56,7 +110,7 @@ pub fn break_alliance(g: &mut Game, a: usize, b: usize) {
 
 // asking for an alliance: the other side decides
 pub fn propose_alliance(g: &mut Game, from: usize, to: usize) -> bool {
-    if at_war(g, from, to) || allied(g, from, to) {
+    if at_war(g, from, to) || allied(g, from, to) || pending_since(g, from, to).is_some() {
         return false;
     }
     let mut p = 0.25 + 0.6 * (1.0 - appetite(g));
@@ -97,6 +151,7 @@ pub fn clear(g: &mut Game, d: usize) {
     }
     g.roy.war_with[d].clear();
     g.roy.ally_with[d].clear();
+    g.roy.pending.retain(|p| p.0 as usize != d && p.1 as usize != d);
 }
 
 // a random nation sharing a border with i
@@ -139,7 +194,8 @@ pub fn ai_step(g: &mut Game) {
         }
         // pick a fight with a neighbour
         let max_wars = if aggr > 0.7 { 3 } else { 2 };
-        if g.roy.war_with[i].len() < max_wars && rand::gen_range(0.0f32, 1.0) < w * (0.3 + aggr) * 0.35 {
+        let declared = g.roy.pending.iter().filter(|p| p.0 as usize == i).count();
+        if g.roy.war_with[i].len() + declared < max_wars && rand::gen_range(0.0f32, 1.0) < w * (0.3 + aggr) * 0.35 {
             if let Some(n) = neighbour_owner(g, i) {
                 // give a human player a few minutes before bots turn on them
                 let grace = n == 0 && tick < PLAYER_GRACE;

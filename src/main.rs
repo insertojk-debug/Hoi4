@@ -314,7 +314,9 @@ async fn main() {
                 continue;
             }
             let a = if sel == Some(b) { 0.75 } else if sel.is_some() { 0.2 } else { 0.4 };
-            let col = if at_war(&g, 0, b as usize) {
+            let col = if diplo::pending_since(&g, 0, b as usize).is_some() {
+                Color::new(1.0, 0.6, 0.1, a)
+            } else if at_war(&g, 0, b as usize) {
                 Color::new(1.0, 0.15, 0.15, a)
             } else if allied(&g, 0, b as usize) {
                 Color::new(0.2, 1.0, 0.3, a)

@@ -1,6 +1,6 @@
 use macroquad::prelude::*;
 
-use crate::diplo::{allied, at_war};
+use crate::diplo::{allied, at_war, pending_since, secs_left};
 use crate::game::*;
 use crate::world::*;
 
@@ -169,7 +169,9 @@ pub fn tray_max_scroll(l: &Lay, sw: f32, n: usize) -> f32 {
 }
 
 fn status_color(g: &Game, e: usize) -> Color {
-    if at_war(g, 0, e) {
+    if pending_since(g, 0, e).is_some() {
+        Color::new(1.0, 0.6, 0.1, 1.0)
+    } else if at_war(g, 0, e) {
         Color::new(1.0, 0.25, 0.25, 1.0)
     } else if allied(g, 0, e) {
         Color::new(0.3, 1.0, 0.4, 1.0)
@@ -226,7 +228,12 @@ pub fn panel_geo(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) -> PanelGeo 
 pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     let gp = panel_geo(g, l, sw, sh, enemy);
     let (p, cs) = (gp.panel, l.fs * 2.0);
-    let status = if at_war(g, 0, enemy) { "AT WAR" } else if allied(g, 0, enemy) { "ALLIED" } else { "at peace" };
+    let status = match pending_since(g, 0, enemy) {
+        Some(t0) => format!("WAR IN {}s", secs_left(g, t0)),
+        None if at_war(g, 0, enemy) => "AT WAR".to_string(),
+        None if allied(g, 0, enemy) => "ALLIED".to_string(),
+        None => "at peace".to_string(),
+    };
     draw_rectangle(p.x, p.y, p.w, p.h, Color::new(0.05, 0.06, 0.1, 0.95));
     draw_rectangle_lines(p.x, p.y, p.w, p.h, 3.0, status_color(g, enemy));
     ctext(&format!("Frontline against Bot {} - {}      Stars {:.0}", enemy, status, g.roy.players[0].stars), p.x + p.w / 2.0, p.y + l.fs * 0.8, l.fs * 0.9, WHITE);

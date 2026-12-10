@@ -1,6 +1,6 @@
 use macroquad::prelude::*;
 
-use crate::diplo::appetite;
+use crate::diplo::{appetite, pending_foes};
 use crate::front::{add_troop, slot_nations, troops_of};
 use crate::game::*;
 use crate::world::*;
@@ -35,24 +35,32 @@ pub fn step(g: &mut Game) {
                 }
             }
         }
-        // then troops, sent to a frontline: the enemy at war first, otherwise any neighbour
-        let enemies: Vec<usize> = g.roy.war_with[i].iter().map(|&e| e as usize).filter(|&e| g.roy.nbrs[i].contains(&(e as u16))).collect();
+        // then troops, sent to a frontline: the enemy at war first, otherwise any neighbour.
+        // A declared war that has not begun yet makes a bot rush troops to that frontline.
+        let foes = pending_foes(g, i);
+        let preparing = !foes.is_empty();
+        let mut enemies: Vec<usize> = g.roy.war_with[i].iter().map(|&e| e as usize).collect();
+        enemies.extend(foes);
+        enemies.retain(|&e| g.roy.nbrs[i].contains(&(e as u16)));
         let wants = !enemies.is_empty() || rand::gen_range(0.0f32, 1.0) < appetite(g) * 0.3;
-        if wants
-            && g.roy.players[i].mil_done > 0
-            && troops_of(g, i) < 4 + land / 12
-            && rand::gen_range(0.0f32, 1.0) < aggr
-            && g.roy.players[i].stars >= STAR_COST[kind]
-        {
-            let target = if !enemies.is_empty() {
-                Some(enemies[rand::gen_range(0, enemies.len())])
-            } else {
-                let n = &g.roy.nbrs[i];
-                if n.is_empty() { None } else { Some(n[rand::gen_range(0, n.len())] as usize) }
-            };
-            if let Some(e) = target {
-                g.roy.players[i].stars -= STAR_COST[kind];
-                add_troop(g, i, e, kind);
+        let cap = (4 + land / 12) * if preparing { 2 } else { 1 };
+        for _ in 0..if preparing { 4 } else { 1 } {
+            if wants
+                && g.roy.players[i].mil_done > 0
+                && troops_of(g, i) < cap
+                && (preparing || rand::gen_range(0.0f32, 1.0) < aggr)
+                && g.roy.players[i].stars >= STAR_COST[kind]
+            {
+                let target = if !enemies.is_empty() {
+                    Some(enemies[rand::gen_range(0, enemies.len())])
+                } else {
+                    let n = &g.roy.nbrs[i];
+                    if n.is_empty() { None } else { Some(n[rand::gen_range(0, n.len())] as usize) }
+                };
+                if let Some(e) = target {
+                    g.roy.players[i].stars -= STAR_COST[kind];
+                    add_troop(g, i, e, kind);
+                }
             }
         }
     }

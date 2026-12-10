@@ -1,4 +1,4 @@
-use crate::diplo::{allied, at_war, break_alliance, declare_war, propose_alliance, propose_peace};
+use crate::diplo::{allied, at_war, break_alliance, declare_war, pending_since, propose_alliance, propose_peace, secs_left, WAR_DELAY};
 use crate::front::{slot_nations, slot_owner};
 use crate::game::*;
 use crate::world::*;
@@ -120,13 +120,23 @@ impl Game {
             // another nation: diplomacy
             let other = m.nation;
             let (war, ally) = (at_war(self, 0, other), allied(self, 0, other));
-            let status = if war { "AT WAR" } else if ally { "ALLIED" } else { "at peace" };
+            let pend = pending_since(self, 0, other);
+            let delay_txt = format!("begins in {}s", (WAR_DELAY as f32 * 0.2 / speed).round() as i32);
+            let status = if war {
+                "AT WAR".to_string()
+            } else if let Some(t0) = pend {
+                format!("WAR IN {}s", secs_left(self, t0))
+            } else if ally {
+                "ALLIED".to_string()
+            } else {
+                "at peace".to_string()
+            };
             let it = |t: &str, l2: &str, ok: bool| Item { title: t.to_string(), line2: l2.to_string(), line3: String::new(), ok };
             return MenuInfo {
                 header: format!("Bot {} ({} tiles) - {}", other, self.roy.players[other].land, status),
                 items: vec![
-                    it("Declare War", if ally { "betray the ally" } else { "frontline attacks" }, !war),
-                    it(if ally { "Break Alliance" } else { "Propose Alliance" }, if ally { "back to peace" } else { "no fighting" }, !war),
+                    it("Declare War", if ally { "betray the ally" } else { delay_txt.as_str() }, !war && pend.is_none()),
+                    it(if ally { "Break Alliance" } else { "Propose Alliance" }, if ally { "back to peace" } else { "no fighting" }, !war && pend.is_none()),
                     it("Propose Peace", "end the war", war),
                 ],
                 action: 3,
@@ -194,8 +204,11 @@ impl Game {
                     if at_war(self, 0, d) {
                         return Err("Already at war");
                     }
+                    if pending_since(self, 0, d).is_some() {
+                        return Err("War is already declared");
+                    }
                     declare_war(self, 0, d);
-                    Ok(format!("You declared war on Bot {}", d))
+                    Ok(format!("War declared on Bot {} - it begins in {}s", d, secs_left(self, self.roy.tick)))
                 }
                 1 => {
                     if allied(self, 0, d) {
@@ -204,6 +217,9 @@ impl Game {
                     }
                     if at_war(self, 0, d) {
                         return Err("Make peace first");
+                    }
+                    if pending_since(self, 0, d).is_some() {
+                        return Err("War is about to begin");
                     }
                     if propose_alliance(self, 0, d) {
                         Ok(format!("Bot {} accepted your alliance", d))
