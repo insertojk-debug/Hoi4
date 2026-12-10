@@ -6,10 +6,7 @@ use crate::game::*;
 use crate::world::*;
 
 pub const PLAYERS: usize = 501; // you + 500 bots
-const STORM_START: u32 = 5000; // tick when the safe zone starts to shrink
-const STORM_END: u32 = 13000; // tick when it has shrunk to a single slot
 const EXPAND_P: i32 = 12; // % chance per action that a nation grows by one tile (slow natural spread)
-const SLOT_PX: f32 = 11.4;
 
 pub struct Player {
     pub stars: f32,
@@ -40,9 +37,6 @@ pub struct Royale {
     pub rank: usize,
     pub place: usize,
     pub total_land: u32,
-    pub center: Vec2,
-    pub r0: f32,
-    pub zone_r: f32,
     pub war_with: Vec<Vec<u16>>,
     pub ally_with: Vec<Vec<u16>>,
 }
@@ -65,9 +59,6 @@ impl Royale {
             rank: 0,
             place: 0,
             total_land: 1,
-            center: vec2(0.0, 0.0),
-            r0: 1.0,
-            zone_r: 1.0,
             war_with: vec![],
             ally_with: vec![],
         }
@@ -172,15 +163,10 @@ pub fn init(g: &mut Game) {
         });
     }
     r.alive = PLAYERS - 1;
-    // land slots (with a few land tiles) the bots can start in; the storm centre is one of them
+    // land slots (with a few land tiles) the bots can start in
     let slots: Vec<usize> = (0..g.provs.len())
         .filter(|&s| !g.provs[s].sea && g.cells.slot_cells[s].iter().filter(|&&c| g.cells.land[c as usize] != 0).count() >= 3)
         .collect();
-    let cs = slots[rand::gen_range(0, slots.len())];
-    let cc = *g.cells.slot_cells[cs].iter().find(|&&c| g.cells.land[c as usize] != 0).unwrap() as usize;
-    r.center = g.cells.pos(cc); // a land tile: whoever holds it at the very end wins
-    r.r0 = slots.iter().map(|&s| g.provs[s].pos.distance(r.center)).fold(1.0, f32::max);
-    r.zone_r = r.r0;
     g.roy = r;
     // weighted sampling without replacement
     let mut keyed: Vec<(f32, usize)> = slots
@@ -333,38 +319,6 @@ fn expand(g: &mut Game, i: usize) {
     }
 }
 
-// the safe zone shrinks around its centre; land outside it is lost for good
-fn storm(g: &mut Game) {
-    let t = g.roy.tick;
-    if t < STORM_START || t % 10 != 0 {
-        return;
-    }
-    let frac = ((t - STORM_START) as f32 / (STORM_END - STORM_START) as f32).min(1.0);
-    g.roy.zone_r = if t <= STORM_END {
-        (g.roy.r0 * (1.0 - frac)).max(SLOT_PX * 0.5)
-    } else {
-        (g.roy.zone_r * 0.97).max(2.0) // keeps closing until a single tile is left
-    };
-    let (c, zr) = (g.roy.center, g.roy.zone_r);
-    let mut victims: Vec<usize> = Vec::new();
-    for k in 0..g.cells.land_list.len() {
-        let cell = g.cells.land_list[k] as usize;
-        let o = g.cells.own[cell];
-        if o == GONE16 || g.cells.pos(cell).distance(c) <= zr {
-            continue;
-        }
-        set_owner(g, cell, DEAD);
-        if (o as usize) < PLAYERS && g.roy.players[o as usize].land == 0 && !victims.contains(&(o as usize)) {
-            victims.push(o as usize);
-        }
-    }
-    for d in victims {
-        if g.roy.players[d].alive {
-            eliminate(g, d);
-        }
-    }
-}
-
 pub fn step(g: &mut Game) {
     g.roy.tick += 1;
     let t = g.roy.tick;
@@ -409,7 +363,6 @@ pub fn step(g: &mut Game) {
         let c = g.cards.remove(i);
         add_troop(g, 0, c.enemy as usize, c.kind);
     }
-    storm(g);
     if g.roy.started && t % 5 == 0 {
         crate::front::compute_band(g);
         stats(g);
@@ -427,14 +380,13 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
     } else {
         let me = &r.players[0];
         format!(
-            "Alive {}/{}   Land {:.1}%   Stars {:.0}   Troops {}   Rank {}   Zone {:.0}%",
+            "Alive {}/{}   Land {:.1}%   Stars {:.0}   Troops {}   Rank {}",
             r.alive,
             PLAYERS,
             me.land as f32 / r.total_land as f32 * 100.0,
             me.stars,
             troops_of(g, 0) + g.cards.len() as u32,
-            r.rank,
-            r.zone_r / r.r0 * 100.0
+            r.rank
         )
     };
     draw_text(&txt, fs * 0.6, top * 0.68, fs, WHITE);

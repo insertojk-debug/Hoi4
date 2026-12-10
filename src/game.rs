@@ -34,7 +34,7 @@ pub struct Card {
 
 // the small tiles
 pub struct Cells {
-    pub own: Vec<u16>,  // owner nation, NONE16 nobody, GONE16 storm
+    pub own: Vec<u16>,  // owner nation, NONE16 nobody
     pub slot: Vec<u16>, // which building slot the tile belongs to
     pub land: Vec<u8>,
     pub reg: Vec<u16>, // landmass id
@@ -132,8 +132,6 @@ impl Game {
             sea_col
         } else if o == NONE16 {
             Color::new(0.30, 0.31, 0.34, 1.0)
-        } else if o == GONE16 {
-            Color::new(0.16, 0.05, 0.08, 1.0)
         } else {
             self.roy.players[o as usize].color
         };

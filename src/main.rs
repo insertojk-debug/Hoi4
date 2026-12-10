@@ -299,15 +299,6 @@ async fn main() {
             WHITE,
             DrawTextureParams { dest_size: Some(vec2(MW as f32 * scale, MH as f32 * scale)), ..Default::default() },
         );
-        // the safe zone: a white ring marks the last safe spot, the red circle is the shrinking edge
-        {
-            let c = to_screen(g.roy.center);
-            draw_circle_lines(c.x, c.y, (l.fs * 0.8).max(20.0 * scale), 3.0, WHITE);
-            draw_circle(c.x, c.y, l.fs * 0.15, WHITE);
-            if g.roy.zone_r < g.roy.r0 * 0.995 {
-                draw_circle_lines(c.x, c.y, g.roy.zone_r * scale, 3.0, Color::new(1.0, 0.3, 0.3, 0.9));
-            }
-        }
         // where you are steering your growth
         if let Some(f) = g.roy.focus {
             let c = to_screen(g.cells.pos(f));

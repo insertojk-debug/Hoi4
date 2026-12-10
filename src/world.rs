@@ -23,9 +23,7 @@ pub const DETAIL: &[(f32, f32, f32, f32, f32)] = &[
 pub const SPEEDS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
 
 pub const NEUTRAL: usize = usize::MAX;
-pub const DEAD: usize = usize::MAX - 1; // land swallowed by the storm
 pub const NONE16: u16 = u16::MAX; // cell owner: nobody
-pub const GONE16: u16 = u16::MAX - 1; // cell owner: swallowed by the storm
 
 // ---- economy: stars are the money ----
 pub const START_STARS: f32 = 25.0;
