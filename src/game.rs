@@ -42,6 +42,8 @@ pub struct Cells {
     pub cut: HashSet<u64>,
     pub slot_cells: Vec<Vec<u32>>,
     pub land_list: Vec<u32>,
+    pub res_kind: Vec<u8>, // natural resource of the tile: 0 Raw, 1 Iron, 2 Gas (255 none)
+    pub res_u: Vec<u8>,    // how rich it is, 0 (poor) to 255 (richest)
 }
 
 impl Cells {
@@ -104,6 +106,7 @@ pub struct Game {
     pub toast_t: f32,
     pub roy: Royale,
     pub flush_t: f32,
+    pub eco: bool, // the Economy view: the map shows natural resources
 }
 
 const CH: usize = 128; // texture upload chunk size in pixels
@@ -130,6 +133,8 @@ impl Game {
         let o = self.cells.own[c];
         let base = if !land {
             sea_col
+        } else if self.eco && self.cells.res_kind[c] < 3 {
+            crate::resources::res_color(self.cells.res_kind[c], self.cells.res_u[c])
         } else if o == NONE16 {
             Color::new(0.30, 0.31, 0.34, 1.0)
         } else {
@@ -141,7 +146,7 @@ impl Game {
             }
             let k = if me.cells.own[n] != o {
                 0.38
-            } else if me.cells.slot[n] != me.cells.slot[c] {
+            } else if !me.eco && me.cells.slot[n] != me.cells.slot[c] {
                 0.62
             } else {
                 1.0
@@ -157,6 +162,12 @@ impl Game {
             }
         }
         self.mark(cx * S, cy * S);
+    }
+
+    // switch the Economy view on or off
+    pub fn set_eco(&mut self, on: bool) {
+        self.eco = on;
+        self.recolor_all();
     }
 
     // a tile changed: repaint it and the tiles whose edges depend on it

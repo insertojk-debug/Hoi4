@@ -182,7 +182,8 @@ impl Game {
                 }
             }
         }
-        let cells = Cells { own: vec![NONE16; n], slot, land, reg, grp, cut, slot_cells, land_list };
+        let mut cells = Cells { own: vec![NONE16; n], slot, land, reg, grp, cut, slot_cells, land_list, res_kind: vec![255u8; n], res_u: vec![0u8; n] };
+        crate::resources::build(&mut cells);
         let img = Image::gen_image_color(MW as u16, MH as u16, BLACK);
         let tex = Texture2D::from_image(&img);
         tex.set_filter(FilterMode::Nearest);
@@ -212,6 +213,7 @@ impl Game {
             toast_t: 0.0,
             roy: Royale::new(),
             flush_t: 0.0,
+            eco: false,
         }
     }
 }

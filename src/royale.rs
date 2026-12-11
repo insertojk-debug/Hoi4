@@ -110,6 +110,7 @@ fn region_weight(lon: f32, lat: f32) -> f32 {
 
 // start a fresh game on the existing world: all land is free, 500 bots pick their first slot
 pub fn init(g: &mut Game) {
+    g.eco = false;
     g.armies.clear();
     g.cards.clear();
     g.band.clear();

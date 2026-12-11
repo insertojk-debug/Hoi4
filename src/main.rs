@@ -7,6 +7,7 @@ mod front;
 mod game;
 mod gen;
 mod geo;
+mod resources;
 mod royale;
 mod ui;
 mod units;
@@ -112,6 +113,8 @@ async fn main() {
                 });
                 if g.roy.over.is_some() {
                     screen = 0;
+                } else if mouse.distance(eco_btn(&l, sw).0) <= eco_btn(&l, sw).1 {
+                    g.set_eco(!g.eco); // the Economy view on or off
                 } else if plus_open && pm.as_ref().map_or(false, |p| p.popup.contains(mouse)) {
                     // the troop box stays open so you can keep tapping; only the X closes it
                     let p = pm.unwrap();
@@ -389,6 +392,8 @@ async fn main() {
                 draw_plus_popup(&g, &l, sw, sh, enemy as usize);
             }
         }
+
+        draw_eco(&g, &l, sw);
 
         // bottom bar
         draw_rectangle(0.0, sh - l.bar, sw, l.bar, Color::new(0.1, 0.1, 0.14, 1.0));
