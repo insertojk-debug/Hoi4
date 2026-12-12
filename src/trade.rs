@@ -267,6 +267,7 @@ pub fn step(g: &mut Game) {
     for (o, kind) in arrived {
         let p = &mut g.roy.players[o as usize];
         p.stars += TRADE_STARS;
+        p.earned += TRADE_STARS;
         match kind {
             0 => p.food += 1,
             1 => p.steel += 1,

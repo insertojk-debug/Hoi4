@@ -22,6 +22,8 @@ pub struct Player {
     pub food: u32,     // goods delivered by trains: Food, Steel and Fuel
     pub steel: u32,
     pub fuel: u32,
+    pub earned: f32, // stars from trades since the last leaderboard update
+    pub rate: f32,   // stars per tick lately (smoothed)
 }
 
 pub struct Royale {
@@ -36,7 +38,9 @@ pub struct Royale {
     pub focus: Option<usize>, // tile your natural growth is steered toward
     pub alive: usize,
     pub tick: u32,
-    pub top: Vec<(usize, u32)>,
+    pub boards: Vec<Vec<(usize, f32)>>, // the leaderboard pages: stars per tick, land, troops (top five each)
+    pub my_rank: [usize; 3],
+    pub my_val: [f32; 3],
     pub rank: usize,
     pub place: usize,
     pub total_land: u32,
@@ -59,7 +63,9 @@ impl Royale {
             focus: None,
             alive: 0,
             tick: 0,
-            top: vec![],
+            boards: vec![vec![]; 3],
+            my_rank: [0; 3],
+            my_val: [0.0; 3],
             rank: 0,
             place: 0,
             total_land: 1,
@@ -170,6 +176,8 @@ pub fn init(g: &mut Game) {
             food: 0,
             steel: 0,
             fuel: 0,
+            earned: 0.0,
+            rate: 0.0,
         });
     }
     r.alive = PLAYERS - 1;
@@ -198,13 +206,38 @@ pub fn init(g: &mut Game) {
     g.recolor_all();
 }
 
+// stars earned lately: a smoothed rate from the trades finished since the last update
+fn update_rates(g: &mut Game, window: f32) {
+    for p in g.roy.players.iter_mut() {
+        p.rate = p.rate * 0.85 + 0.15 * (p.earned / window);
+        p.earned = 0.0;
+    }
+}
+
 fn stats(g: &mut Game) {
-    let mut v: Vec<(usize, u32)> =
-        g.roy.players.iter().enumerate().filter(|(_, p)| p.alive).map(|(i, p)| (i, p.land)).collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
-    g.roy.rank = v.iter().position(|x| x.0 == 0).map(|r| r + 1).unwrap_or(0);
-    v.truncate(5);
-    g.roy.top = v;
+    let alive: Vec<usize> = (0..g.roy.players.len()).filter(|&i| g.roy.players[i].alive).collect();
+    for k in 0..3 {
+        let mut v: Vec<(usize, f32)> = alive
+            .iter()
+            .map(|&i| {
+                let val = match k {
+                    0 => g.roy.players[i].rate,
+                    1 => g.roy.players[i].land as f32,
+                    _ => troops_of(g, i) as f32,
+                };
+                (i, val)
+            })
+            .collect();
+        v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+        let me = v.iter().position(|x| x.0 == 0);
+        g.roy.my_rank[k] = me.map_or(0, |p| p + 1);
+        g.roy.my_val[k] = me.map_or(0.0, |p| v[p].1);
+        if k == 1 {
+            g.roy.rank = g.roy.my_rank[1];
+        }
+        v.truncate(5);
+        g.roy.boards[k] = v;
+    }
 }
 
 // tapping a tile. The first tap picks where you start; later taps open menus or steer your growth.
@@ -376,6 +409,7 @@ pub fn step(g: &mut Game) {
     }
     if g.roy.started && t % 5 == 0 {
         crate::front::compute_band(g);
+        update_rates(g, 5.0);
         stats(g);
     }
     if g.roy.over.is_none() && g.roy.alive <= 1 {
@@ -383,7 +417,7 @@ pub fn step(g: &mut Game) {
     }
 }
 
-pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
+pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32, page: usize) {
     let r = &g.roy;
     draw_rectangle(0.0, 0.0, sw, top, Color::new(0.1, 0.1, 0.14, 1.0));
     let txt = if !r.started {
@@ -421,15 +455,7 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
             draw_text(&msg, fs * 0.4, ny + fs * 0.75, fs * 0.8, col);
             ny += fs * 1.05;
         }
-        let (w, rh) = (fs * 7.5, fs * 1.2);
-        let x = sw - w - 8.0;
-        draw_rectangle(x, top + 8.0, w, rh * r.top.len() as f32 + 10.0, Color::new(0.05, 0.06, 0.1, 0.75));
-        for (k, &(i, land)) in r.top.iter().enumerate() {
-            let y = top + 14.0 + k as f32 * rh;
-            draw_rectangle(x + 8.0, y + 2.0, rh * 0.7, rh * 0.7, r.players[i].color);
-            let who = if i == 0 { "YOU".to_string() } else { format!("Bot {}", i) };
-            draw_text(&format!("{} {}  {}", k + 1, who, land), x + 8.0 + rh, y + rh * 0.7, fs * 0.8, WHITE);
-        }
+        draw_board(g, fs, top, sw, page);
     }
     if let Some(win) = r.over {
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.7));
@@ -442,5 +468,56 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
         draw_text(&sub, dx - d.width / 2.0, dy + fs, fs * 1.2, YELLOW);
         let d = measure_text("Tap for menu", None, fs as u16, 1.0);
         draw_text("Tap for menu", dx - d.width / 2.0, dy + fs * 2.6, fs, GRAY);
+    }
+}
+
+// where the leaderboard sits: a header, five rows and a row for you (it can be swiped sideways to change page)
+pub fn lb_rect(fs: f32, top: f32, sw: f32) -> Rect {
+    let w = fs * 9.5;
+    Rect::new(sw - w - 8.0, top + 8.0, w, fs * 7.0 + 10.0)
+}
+
+const BOARD_TITLES: [&str; 3] = ["Stars / second", "Land (tiles)", "Troops"];
+
+fn draw_board(g: &Game, fs: f32, top: f32, sw: f32, page: usize) {
+    let r = &g.roy;
+    let (b, rh) = (lb_rect(fs, top, sw), fs);
+    draw_rectangle(b.x, b.y, b.w, b.h, Color::new(0.05, 0.06, 0.1, 0.78));
+    draw_text(BOARD_TITLES[page % 3], b.x + 8.0, b.y + rh * 0.85, fs * 0.8, Color::new(1.0, 0.9, 0.5, 1.0));
+    for d in 0..3 {
+        let (cx, cy) = (b.x + b.w - 12.0 - (2 - d) as f32 * fs * 0.5, b.y + rh * 0.55);
+        if d == page % 3 {
+            draw_circle(cx, cy, fs * 0.16, WHITE);
+        } else {
+            draw_circle_lines(cx, cy, fs * 0.16, 1.5, GRAY);
+        }
+    }
+    let speed = SPEEDS[g.speed_i];
+    let show = |v: f32| -> String {
+        if page % 3 == 0 {
+            format!("{:.1}/s", v * speed / 0.2)
+        } else {
+            format!("{}", v as u32)
+        }
+    };
+    let row = |k: usize, who: usize, rank: usize, v: f32, y: f32| {
+        draw_rectangle(b.x + 8.0, y + rh * 0.12, rh * 0.62, rh * 0.62, r.players[who].color);
+        let name = if who == 0 { "YOU".to_string() } else { format!("Bot {}", who) };
+        draw_text(&format!("{} {}", if k < 5 { rank.to_string() } else { format!("#{}", rank) }, name), b.x + 8.0 + rh * 0.8, y + rh * 0.68, fs * 0.8, WHITE);
+        let val = show(v);
+        let tw = measure_text(&val, None, (fs * 0.8) as u16, 1.0).width;
+        draw_text(&val, b.x + b.w - tw - 8.0, y + rh * 0.68, fs * 0.8, Color::new(0.85, 0.95, 0.7, 1.0));
+    };
+    let listed: Vec<&(usize, f32)> = r.boards[page % 3].iter().filter(|x| x.1 > 0.0001).collect();
+    for (k, &&(i, v)) in listed.iter().enumerate() {
+        row(k, i, k + 1, v, b.y + 5.0 + rh * (k as f32 + 1.0));
+    }
+    if listed.is_empty() {
+        draw_text("nobody yet", b.x + 10.0, b.y + 5.0 + rh * 1.7, fs * 0.8, GRAY);
+    }
+    if r.my_rank[page % 3] > 0 {
+        let y = b.y + 5.0 + rh * 6.0;
+        draw_line(b.x + 6.0, y, b.x + b.w - 6.0, y, 1.0, Color::new(0.5, 0.55, 0.7, 1.0));
+        row(5, 0, r.my_rank[page % 3], r.my_val[page % 3], y);
     }
 }

@@ -47,6 +47,8 @@ async fn main() {
     let mut tray_scroll = 0.0f32; // the frontline squares can be scrolled sideways
     let mut tray_press: Option<(f32, f32, bool)> = None; // finger start x, scroll at start, moved
     let mut plus_open = false; // the troop choice after pressing a frontline's +
+    let mut lb_page = 0usize; // the leaderboard page: stars per second, land or troops
+    let mut lb_press: Option<f32> = None; // where a finger went down on the leaderboard
     loop {
         let l = layout();
         let sw = screen_width();
@@ -173,6 +175,8 @@ async fn main() {
                         2 => zoom = (zoom * 1.4).clamp(1.0, 24.0),
                         _ => zoom = (zoom / 1.4).clamp(1.0, 24.0),
                     }
+                } else if g.roy.started && royale::lb_rect(l.fs, l.top, sw).contains(mouse) {
+                    lb_press = Some(mx); // swipe the leaderboard to change its page
                 } else if my > l.top {
                     plus_open = false;
                     press = Some((mouse, cam));
@@ -180,7 +184,19 @@ async fn main() {
                 }
             }
             // the frontline squares: drag sideways to scroll, tap one to look at that frontline
-            if let Some((sx, s0, mv)) = tray_press {
+            if let Some(sx) = lb_press {
+                if is_mouse_button_released(MouseButton::Left) {
+                    lb_press = None;
+                    let dx = mx - sx;
+                    if dx < -l.fs * 1.0 {
+                        lb_page = (lb_page + 1) % 3; // swipe left: next page
+                    } else if dx > l.fs * 1.0 {
+                        lb_page = (lb_page + 2) % 3; // swipe right: previous page
+                    } else {
+                        lb_page = (lb_page + 1) % 3; // a tap also turns the page
+                    }
+                }
+            } else if let Some((sx, s0, mv)) = tray_press {
                 if is_mouse_button_down(MouseButton::Left) {
                     let dx = mx - sx;
                     let mv2 = mv || dx.abs() > l.fs * 0.4;
@@ -420,7 +436,7 @@ async fn main() {
         if g.toast_t > 0.0 {
             ctext(&g.toast, sw / 2.0, ty - l.fs * 1.2, l.fs * 1.1, YELLOW);
         }
-        royale::draw(&g, l.fs, l.top, sw, sh);
+        royale::draw(&g, l.fs, l.top, sw, sh, lb_page);
         next_frame().await;
     }
 }

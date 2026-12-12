@@ -22,7 +22,7 @@ pub fn draw_eco(g: &Game, l: &Lay, sw: f32) {
         return;
     }
     // what the colours mean: three shades for each resource, from low to high
-    let (w, rh) = (l.fs * 13.5, l.fs * 1.1);
+    let (w, rh) = (l.fs * 13.5, l.fs * 0.95);
     let h = rh * 4.0 + 8.0;
     let (x0, y0) = (sw - w - 10.0, c.y - r - 8.0 - h);
     draw_rectangle(x0, y0, w, h, Color::new(0.05, 0.06, 0.1, 0.9));
