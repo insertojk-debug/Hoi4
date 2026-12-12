@@ -216,6 +216,9 @@ pub fn set_owner(g: &mut Game, c: usize, new: usize) {
         let m = slot_owner(g, s);
         let cur = g.bld_owner[s] as usize;
         if m < PLAYERS && m != cur {
+            if g.bld[s] == 1 {
+                crate::trade::factory_lost(g, s);
+            }
             if cur < PLAYERS {
                 match g.bld[s] {
                     1 => g.roy.players[cur].civ = g.roy.players[cur].civ.saturating_sub(1),

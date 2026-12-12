@@ -1,5 +1,7 @@
 use crate::diplo::{allied, at_war, break_alliance, declare_war, pending_since, propose_alliance, propose_peace, secs_left, WAR_DELAY};
 use crate::front::{slot_nations, slot_owner};
+use crate::resources::{LEVEL_NAMES, RES_NAMES};
+use crate::trade::PRODUCTS;
 use crate::game::*;
 use crate::world::*;
 
@@ -111,6 +113,16 @@ impl Game {
         Ok(())
     }
 
+    // what a civilian factory in this slot converts: the resource of the ground and what it becomes
+    pub fn ground_text(&self, s: usize) -> String {
+        let (k, l) = self.trade.slot_res[s];
+        if k > 2 {
+            "no resources".to_string()
+        } else {
+            format!("{} > {} ({})", RES_NAMES[k as usize], PRODUCTS[k as usize], LEVEL_NAMES[l as usize])
+        }
+    }
+
     pub fn menu_content(&self, m: &MenuT) -> MenuInfo {
         let speed = SPEEDS[self.speed_i];
         let stars = self.roy.players[0].stars;
@@ -157,7 +169,7 @@ impl Game {
                         title: BUILD_NAMES[k].to_string(),
                         line2: format!("{} stars", BUILD_COST[k] as i32),
                         line3: match k {
-                            0 => format!("+{} stars / {}", INCOME as i32, secs(CYCLE, speed)),
+                            0 => self.ground_text(s),
                             1 => "trains troops".to_string(),
                             _ => "trains ships".to_string(),
                         },
@@ -172,7 +184,7 @@ impl Game {
                     return mk(format!("{}{}: ready in {}", cap, name, secs(self.bld_done[s] - self.roy.tick, speed)));
                 }
                 if b == 1 {
-                    return mk(format!("{}{}: +{} stars every {}", cap, name, INCOME as i32, secs(CYCLE, speed)));
+                    return mk(format!("{}{}: {}, {} railway(s) - each trade pays 1 star", cap, name, self.ground_text(s), self.trade.adj[s].len()));
                 }
                 if b == 2 {
                     return mk(format!("{}{}: troops train faster - press + below", cap, name));

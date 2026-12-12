@@ -2,7 +2,6 @@ use macroquad::prelude::*;
 
 use crate::diplo::{allied, at_war, pending_since, secs_left};
 use crate::game::*;
-use crate::resources::{res_color, LEVEL_NAMES, RES_NAMES};
 use crate::world::*;
 
 // bottom bar: PLAY/PAUSE, SPEED, ZOOM+, ZOOM-
@@ -370,42 +369,5 @@ pub fn draw_plus_popup(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
         let fg = if ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
         ctext(KIND_NAMES[k], r.x + r.w / 2.0, r.y + r.h * 0.34, l.fs * 0.85, fg);
         ctext(&format!("{} stars", STAR_COST[k] as i32), r.x + r.w / 2.0, r.y + r.h * 0.72, l.fs * 0.75, fg);
-    }
-}
-
-// ---- the Economy button: a circle on the right side of the screen ----
-pub fn eco_btn(l: &Lay, sw: f32) -> (Vec2, f32) {
-    let r = l.fs * 1.5;
-    (vec2(sw - r - 10.0, l.top + l.avail_h * 0.88), r)
-}
-
-pub fn draw_eco(g: &Game, l: &Lay, sw: f32) {
-    let (c, r) = eco_btn(l, sw);
-    let on = g.eco;
-    draw_circle(c.x, c.y, r, if on { Color::new(0.95, 0.7, 0.15, 1.0) } else { Color::new(0.15, 0.2, 0.32, 0.95) });
-    draw_circle_lines(c.x, c.y, r, 3.0, WHITE);
-    ctext("ECO", c.x, c.y, r * 0.62, if on { BLACK } else { WHITE });
-    if !on {
-        return;
-    }
-    // what the colours mean: three shades for each resource, from low to high
-    let (w, rh) = (l.fs * 11.0, l.fs * 1.1);
-    let h = rh * 4.0 + 8.0;
-    let (x0, y0) = (sw - w - 10.0, c.y - r - 8.0 - h);
-    draw_rectangle(x0, y0, w, h, Color::new(0.05, 0.06, 0.1, 0.9));
-    draw_rectangle_lines(x0, y0, w, h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
-    draw_text("Natural resources", x0 + 8.0, y0 + rh * 0.8, l.fs * 0.75, WHITE);
-    for k in 0..3 {
-        let y = y0 + 4.0 + rh * (k as f32 + 1.0);
-        draw_text(RES_NAMES[k], x0 + 8.0, y + rh * 0.75, l.fs * 0.8, WHITE);
-        let (bx, bw) = (x0 + l.fs * 2.9, w - l.fs * 2.9 - 8.0);
-        for s in 0..3 {
-            let col = res_color(k as u8, s as u8);
-            let sx = bx + bw / 3.0 * s as f32;
-            draw_rectangle(sx, y + 3.0, bw / 3.0, rh - 6.0, col);
-            let dark = col.r * 0.3 + col.g * 0.59 + col.b * 0.11 < 0.58;
-            ctext(LEVEL_NAMES[s], sx + bw / 6.0, y + rh / 2.0, l.fs * 0.5, if dark { WHITE } else { BLACK });
-        }
-        draw_rectangle_lines(bx, y + 3.0, bw, rh - 6.0, 1.5, WHITE);
     }
 }

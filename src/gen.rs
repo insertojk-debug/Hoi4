@@ -188,6 +188,7 @@ impl Game {
         let tex = Texture2D::from_image(&img);
         tex.set_filter(FilterMode::Nearest);
         let np = provs.len();
+        let slot_res = crate::resources::slot_summary(&cells, np);
         Game {
             provs,
             cells,
@@ -214,6 +215,7 @@ impl Game {
             roy: Royale::new(),
             flush_t: 0.0,
             eco: false,
+            trade: crate::trade::Trade::new(slot_res),
         }
     }
 }

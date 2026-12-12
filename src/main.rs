@@ -5,16 +5,19 @@ mod diplo;
 mod econ;
 mod front;
 mod game;
+mod maplay;
 mod gen;
 mod geo;
 mod resources;
 mod royale;
+mod trade;
 mod ui;
 mod units;
 mod world;
 
 use diplo::{allied, at_war};
 use game::*;
+use maplay::*;
 use ui::*;
 use world::*;
 
@@ -335,6 +338,7 @@ async fn main() {
             let col = if g.has_capital(0) { Color::new(1.0, 0.85, 0.2, 1.0) } else { RED };
             draw_circle_lines(c.x, c.y, (l.fs * 0.7).max(g.provs[cp].sp * scale * 0.6), 3.0, col);
         }
+        draw_rails(&g, &l, sw, ty, &to_screen, scale);
         // factories on the building slots
         for &su in &g.bslots {
             let s = su as usize;
@@ -349,7 +353,10 @@ async fn main() {
             }
             let done = g.bld_done[s] <= g.roy.tick;
             let (col, label) = match (g.bld[s], done) {
-                (1, true) => (Color::new(0.95, 0.8, 0.2, 1.0), "$"),
+                (1, true) => {
+                    let k = g.trade.slot_res[s].0;
+                    if k < 3 { (resources::res_color(k, 2), trade::PRODUCT_LETTERS[k as usize]) } else { (Color::new(0.95, 0.8, 0.2, 1.0), "$") }
+                }
                 (3, true) => (Color::new(0.35, 0.6, 0.95, 1.0), "D"),
                 (_, true) => (Color::new(0.85, 0.3, 0.3, 1.0), "M"),
                 _ => (Color::new(0.5, 0.5, 0.55, 1.0), ".."),
@@ -357,8 +364,10 @@ async fn main() {
             let r = Rect::new(c.x - ic / 2.0, c.y - ic / 2.0, ic, ic);
             draw_rectangle(r.x, r.y, r.w, r.h, col);
             draw_rectangle_lines(r.x, r.y, r.w, r.h, 3.0, royale::owner_color(&g, g.bld_owner[s] as usize));
-            ctext(label, c.x, c.y, ic * 0.8, BLACK);
+            let dark = col.r * 0.3 + col.g * 0.59 + col.b * 0.11 < 0.58;
+            ctext(label, c.x, c.y, ic * 0.6, if dark { WHITE } else { BLACK });
         }
+        draw_trains(&g, &l, sw, ty, &to_screen, scale);
         // path of the selected ship
         if let Some(id) = g.sel_army {
             if let Some(a) = g.armies.iter().find(|a| a.id == id) {

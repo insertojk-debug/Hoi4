@@ -27,8 +27,7 @@ pub const NONE16: u16 = u16::MAX; // cell owner: nobody
 
 // ---- economy: stars are the money ----
 pub const START_STARS: f32 = 25.0;
-pub const INCOME: f32 = 2.0; // stars one civilian factory pays each cycle
-pub const CYCLE: u32 = 10; // ticks per income cycle
+pub const CYCLE: u32 = 10; // how often finished military factories are counted
 pub const BUILD_NAMES: [&str; 3] = ["Civilian Factory", "Military Factory", "Dockyard"];
 pub const BUILD_COST: [f32; 3] = [10.0, 15.0, 20.0]; // stars
 pub const BUILD_TIME: [u32; 3] = [30, 60, 80]; // ticks to finish

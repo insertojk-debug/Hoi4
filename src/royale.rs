@@ -19,6 +19,9 @@ pub struct Player {
     pub civ: u32,
     pub mil: u32,
     pub mil_done: u32, // finished military factories
+    pub food: u32,     // goods delivered by trains: Food, Steel and Fuel
+    pub steel: u32,
+    pub fuel: u32,
 }
 
 pub struct Royale {
@@ -111,6 +114,7 @@ fn region_weight(lon: f32, lat: f32) -> f32 {
 // start a fresh game on the existing world: all land is free, 500 bots pick their first slot
 pub fn init(g: &mut Game) {
     g.eco = false;
+    g.trade.reset();
     g.armies.clear();
     g.cards.clear();
     g.band.clear();
@@ -163,6 +167,9 @@ pub fn init(g: &mut Game) {
             civ: 0,
             mil: 0,
             mil_done: 0,
+            food: 0,
+            steel: 0,
+            fuel: 0,
         });
     }
     r.alive = PLAYERS - 1;
@@ -330,7 +337,7 @@ pub fn step(g: &mut Game) {
             expand(g, i);
         }
     }
-    // income: every civilian factory pays its owner stars each cycle; count finished military factories
+    // count finished military factories (stars now come from trade: trains between civilian factories)
     if t % CYCLE == 0 {
         for p in g.roy.players.iter_mut() {
             p.mil_done = 0;
@@ -342,12 +349,12 @@ pub fn step(g: &mut Game) {
                 continue;
             }
             match g.bld[s] {
-                1 => g.roy.players[o].stars += INCOME,
                 2 => g.roy.players[o].mil_done += 1,
                 _ => {}
             }
         }
     }
+    crate::trade::step(g);
     crate::ai::step(g);
     crate::diplo::step_pending(g);
     crate::diplo::ai_step(g);
@@ -395,8 +402,10 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32) {
     };
     draw_text(&txt, fs * 0.6, top * 0.68, fs, WHITE);
     if r.started {
-        let badge = format!("At war with {}   Allied with {}", r.war_with[0].len(), r.ally_with[0].len());
-        draw_rectangle(0.0, top, fs * 14.0, fs * 1.1, Color::new(0.05, 0.06, 0.1, 0.7));
+        let me = &r.players[0];
+        let badge = format!("At war with {}   Allied with {}   Food {}  Steel {}  Fuel {}", r.war_with[0].len(), r.ally_with[0].len(), me.food, me.steel, me.fuel);
+        let bw = measure_text(&badge, None, (fs * 0.8) as u16, 1.0).width + fs * 0.8;
+        draw_rectangle(0.0, top, bw, fs * 1.1, Color::new(0.05, 0.06, 0.1, 0.7));
         draw_text(&badge, fs * 0.4, top + fs * 0.8, fs * 0.8, Color::new(0.9, 0.85, 0.6, 1.0));
         // declared wars that involve you, with the time left before they begin
         let mut ny = top + fs * 1.2;

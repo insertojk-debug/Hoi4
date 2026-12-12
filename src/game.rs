@@ -107,6 +107,7 @@ pub struct Game {
     pub roy: Royale,
     pub flush_t: f32,
     pub eco: bool, // the Economy view: the map shows natural resources
+    pub trade: crate::trade::Trade, // railways, trains and the goods they carry
 }
 
 const CH: usize = 128; // texture upload chunk size in pixels

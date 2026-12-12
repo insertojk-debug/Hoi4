@@ -137,3 +137,34 @@ pub fn build(c: &mut Cells) {
         c.res_u[t] = if u >= 0.6 { 2 } else if u >= 0.3 { 1 } else { 0 }; // high near the centre, then medium, then low
     }
 }
+
+// the resource of a building slot: the kind with the most ground in it, and how rich that ground is
+pub fn slot_summary(c: &Cells, nslots: usize) -> Vec<(u8, u8)> {
+    let mut sum = vec![[0u32; 3]; nslots];
+    let mut cnt = vec![[0u32; 3]; nslots];
+    for &t in &c.land_list {
+        let t = t as usize;
+        let k = c.res_kind[t];
+        if k < 3 {
+            let s = c.slot[t] as usize;
+            sum[s][k as usize] += c.res_u[t] as u32 + 1;
+            cnt[s][k as usize] += 1;
+        }
+    }
+    (0..nslots)
+        .map(|s| {
+            let mut best = 0;
+            for k in 1..3 {
+                if sum[s][k] > sum[s][best] {
+                    best = k;
+                }
+            }
+            if sum[s][best] == 0 {
+                (255, 0)
+            } else {
+                let avg = (sum[s][best] - cnt[s][best]) as f32 / cnt[s][best] as f32;
+                (best as u8, if avg >= 1.5 { 2 } else if avg >= 0.5 { 1 } else { 0 })
+            }
+        })
+        .collect()
+}
