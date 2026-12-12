@@ -5,17 +5,19 @@ use crate::game::*;
 use crate::world::*;
 
 pub const RES_NAMES: [&str; 3] = ["Raw", "Iron", "Gas"];
-// colour of the richest and of the poorest ground for each resource: orange (Raw), blue (Iron), dark grey (Gas)
-const HIGH: [[f32; 3]; 3] = [[0.93, 0.42, 0.0], [0.05, 0.24, 0.85], [0.13, 0.13, 0.15]];
-const LOW: [[f32; 3]; 3] = [[1.0, 0.86, 0.62], [0.72, 0.83, 1.0], [0.80, 0.80, 0.82]];
-const LEVELS: f32 = 8.0; // the gradient is drawn in this many steps so the rings of rich -> poor ground are easy to see
-const TILES_PER_SEED: usize = 1800; // roughly how much land one resource field covers
+// three shades for each resource, Low / Medium / High: orange (Raw), blue (Iron), dark grey (Gas)
+pub const LEVEL_NAMES: [&str; 3] = ["Low", "Medium", "High"];
+const SHADES: [[[f32; 3]; 3]; 3] = [
+    [[1.0, 0.86, 0.62], [0.98, 0.62, 0.25], [0.88, 0.38, 0.0]],   // Raw
+    [[0.72, 0.83, 1.0], [0.38, 0.60, 0.97], [0.05, 0.24, 0.85]],  // Iron
+    [[0.80, 0.80, 0.82], [0.52, 0.52, 0.55], [0.13, 0.13, 0.15]], // Gas
+];
+const TILES_PER_SEED: usize = 600; // roughly how much land one resource field covers: many small fields per continent
 
-pub fn res_color(kind: u8, u: u8) -> Color {
-    let k = (kind as usize).min(2);
-    let t = (u as f32 / 255.0 * LEVELS).round() / LEVELS;
-    let mix = |i: usize| LOW[k][i] + (HIGH[k][i] - LOW[k][i]) * t;
-    Color::new(mix(0), mix(1), mix(2), 1.0)
+// level: 0 low, 1 medium, 2 high
+pub fn res_color(kind: u8, level: u8) -> Color {
+    let s = SHADES[(kind as usize).min(2)][(level as usize).min(2)];
+    Color::new(s[0], s[1], s[2], 1.0)
 }
 
 // Every landmass gets fields of Raw, Iron and Gas. A field is richest at its centre and thins out towards its
@@ -33,18 +35,9 @@ pub fn build(c: &mut Cells) {
     for r in regs {
         let cells = &by_reg[&r];
         let area = cells.len();
-        let mut n = (area / TILES_PER_SEED).clamp(1, 40);
+        let mut n = (area / TILES_PER_SEED).clamp(1, 150);
         if area >= 700 {
             n = n.max(3); // a real landmass has all three resources
-        }
-        let mut kinds: Vec<u8> = (0..n).map(|i| (i % 3) as u8).collect();
-        for i in (1..n).rev() {
-            kinds.swap(i, rand::gen_range(0, i + 1));
-        }
-        if n < 3 {
-            for k in kinds.iter_mut() {
-                *k = rand::gen_range(0, 3) as u8;
-            }
         }
         // spread the field centres out: of a few random candidates take the one farthest from the others
         let mut chosen: Vec<u32> = Vec::new();
@@ -66,6 +59,35 @@ pub fn build(c: &mut Cells) {
                 }
             }
             chosen.push(best.1);
+        }
+        // pick each field's resource so that neighbouring fields differ: the first three are one of each,
+        // then every new field takes the resource its nearest fields have least of
+        let xy = |t: u32| ((t as usize % SW) as f32, (t as usize / SW) as f32);
+        let mut kinds: Vec<u8> = Vec::new();
+        let mut first = [0u8, 1, 2];
+        for i in (1..3).rev() {
+            first.swap(i, rand::gen_range(0, i + 1));
+        }
+        for i in 0..n {
+            if i < 3 && n >= 3 {
+                kinds.push(first[i]);
+                continue;
+            }
+            let (px, py) = xy(chosen[i]);
+            let mut near: Vec<(f32, u8)> = (0..i)
+                .map(|j| {
+                    let (qx, qy) = xy(chosen[j]);
+                    ((px - qx) * (px - qx) + (py - qy) * (py - qy), kinds[j])
+                })
+                .collect();
+            near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut count = [0u32; 3];
+            for &(_, k) in near.iter().take(4) {
+                count[k as usize] += 1;
+            }
+            let m = *count.iter().min().unwrap();
+            let opts: Vec<u8> = (0..3u8).filter(|&k| count[k as usize] == m).collect();
+            kinds.push(opts[rand::gen_range(0, opts.len())]);
         }
         for (i, &cell) in chosen.iter().enumerate() {
             seed_cell.push(cell);
@@ -104,7 +126,7 @@ pub fn build(c: &mut Cells) {
             // a pocket of land that no field reaches (cut off by a strait): poor ground of its landmass's first field
             if let Some(&k) = reg_kind.get(&c.reg[t]) {
                 c.res_kind[t] = k;
-                c.res_u[t] = 20;
+                c.res_u[t] = 0;
             }
             continue;
         }
@@ -112,6 +134,6 @@ pub fn build(c: &mut Cells) {
         let b = if s2[t] == none { a + 28.0 } else { d2[t] as f32 };
         let u = (1.0 - 2.0 * a / (a + b)).clamp(0.0, 1.0); // 1 at the centre, 0 where the next field starts
         c.res_kind[t] = seed_kind[s1[t] as usize];
-        c.res_u[t] = (u * 255.0) as u8;
+        c.res_u[t] = if u >= 0.6 { 2 } else if u >= 0.3 { 1 } else { 0 }; // high near the centre, then medium, then low
     }
 }

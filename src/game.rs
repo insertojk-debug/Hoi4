@@ -43,7 +43,7 @@ pub struct Cells {
     pub slot_cells: Vec<Vec<u32>>,
     pub land_list: Vec<u32>,
     pub res_kind: Vec<u8>, // natural resource of the tile: 0 Raw, 1 Iron, 2 Gas (255 none)
-    pub res_u: Vec<u8>,    // how rich it is, 0 (poor) to 255 (richest)
+    pub res_u: Vec<u8>,    // how rich it is: 0 low, 1 medium, 2 high
 }
 
 impl Cells {
