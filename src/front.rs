@@ -1,7 +1,7 @@
 use macroquad::prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use crate::diplo::at_war;
+use crate::diplo::{at_war, pending_since};
 use crate::game::*;
 use crate::royale::{eliminate, PLAYERS};
 use crate::world::*;
@@ -50,6 +50,7 @@ impl BSet {
 pub struct Front {
     pub cnt: [u16; 2],
     pub hp: [f32; 2],
+    pub lent: Option<u16>, // "ghost": these troops are away defending the frontline against this nation
 }
 
 impl Front {
@@ -284,8 +285,94 @@ fn do_captures(g: &mut Game, att: usize, def: usize, rate: f32) {
     }
 }
 
+// the fronts whose troops fight at o's frontline against e: its own troops there, plus ghosts lent from idle frontlines
+fn side_keys(g: &Game, o: usize, e: usize) -> Vec<(u16, u16)> {
+    let mut v = Vec::new();
+    if g.roy.fronts.get(&(o as u16, e as u16)).map_or(false, |f| f.lent.is_none()) {
+        v.push((o as u16, e as u16));
+    }
+    for &h in &g.roy.nbrs[o] {
+        if g.roy.fronts.get(&(o as u16, h)).map_or(false, |f| f.lent == Some(e as u16)) {
+            v.push((o as u16, h));
+        }
+    }
+    v
+}
+
+fn side_sum(g: &Game, keys: &[(u16, u16)]) -> (f32, f32) {
+    keys.iter().filter_map(|k| g.roy.fronts.get(k)).fold((0.0, 0.0), |a, f| (a.0 + f.power(), a.1 + f.defense()))
+}
+
+// damage is shared out among all the troops that fight at a frontline, the lent ones included
+fn apply_damage(g: &mut Game, keys: &[(u16, u16)], dmg: f32) {
+    let tot: f32 = keys.iter().filter_map(|k| g.roy.fronts.get(k)).map(|f| f.hp.iter().sum::<f32>()).sum();
+    if tot <= 0.0 {
+        return;
+    }
+    for k in keys {
+        if let Some(fr) = g.roy.fronts.get_mut(k) {
+            let h: f32 = fr.hp.iter().sum();
+            fr.hit(dmg * h / tot);
+        }
+    }
+}
+
+// what a frontline shows: its troops (with the guests that defend there) and whether they are away
+pub struct FrontView {
+    pub cnt: [u32; 2],
+    pub lent: Option<u16>,
+    pub guests: u32,
+}
+
+pub fn view(g: &Game, o: usize, e: usize) -> FrontView {
+    let own = g.roy.fronts.get(&(o as u16, e as u16)).copied().unwrap_or_default();
+    let mut v = FrontView { cnt: [own.cnt[0] as u32, own.cnt[1] as u32], lent: own.lent, guests: 0 };
+    for &h in &g.roy.nbrs[o] {
+        if let Some(f) = g.roy.fronts.get(&(o as u16, h)) {
+            if f.lent == Some(e as u16) {
+                for k in 0..2 {
+                    v.cnt[k] += f.cnt[k] as u32;
+                }
+                v.guests += f.total();
+            }
+        }
+    }
+    v
+}
+
+// Troops on a frontline that is not at war are idle: when their nation is attacked on another frontline they
+// go there to defend (they show as ghosts at home). When war is declared on their own frontline they come back.
+pub fn reassign(g: &mut Game, o: usize) {
+    let nb = g.roy.nbrs[o].clone();
+    let mut worst: Option<(f32, u16)> = None; // the frontline under the heaviest attack
+    for &e in &nb {
+        if at_war(g, o, e as usize) {
+            let ep = g.roy.fronts.get(&(e, o as u16)).map_or(0.0, |f| f.power());
+            if ep > 0.0 {
+                let own = side_sum(g, &side_keys(g, o, e as usize)).0;
+                if worst.map_or(true, |w| ep - own > w.0) {
+                    worst = Some((ep - own, e));
+                }
+            }
+        }
+    }
+    for &h in &nb {
+        let active = at_war(g, o, h as usize) || pending_since(g, o, h as usize).is_some();
+        if let Some(f) = g.roy.fronts.get_mut(&(o as u16, h)) {
+            f.lent = if !active && f.total() > 0 { worst.map(|w| w.1) } else { None };
+        }
+    }
+}
+
 // one tick of the frontlines: nations at war push each other back along their borders
 pub fn step(g: &mut Game) {
+    if g.roy.tick % 5 == 0 {
+        for o in 0..PLAYERS {
+            if g.roy.players[o].alive {
+                reassign(g, o);
+            }
+        }
+    }
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for a in 0..PLAYERS {
         if !g.roy.players[a].alive {
@@ -301,9 +388,8 @@ pub fn step(g: &mut Game) {
         if !g.roy.players[a].alive || !g.roy.players[b].alive || !at_war(g, a, b) {
             continue;
         }
-        let fa = g.roy.fronts.get(&(a as u16, b as u16)).copied().unwrap_or_default();
-        let fb = g.roy.fronts.get(&(b as u16, a as u16)).copied().unwrap_or_default();
-        let (pa, da, pb, db) = (fa.power(), fa.defense(), fb.power(), fb.defense());
+        let (ka, kb) = (side_keys(g, a, b), side_keys(g, b, a));
+        let ((pa, da), (pb, db)) = (side_sum(g, &ka), side_sum(g, &kb));
         // the side with troops pushes forward; defenders slow it down
         let cap_a = ((pa - 0.5 * db) * 0.008).clamp(0.0, 3.0);
         let cap_b = ((pb - 0.5 * da) * 0.008).clamp(0.0, 3.0);
@@ -316,14 +402,10 @@ pub fn step(g: &mut Game) {
         // both sides bleed
         let (ha, hb) = (pa * 0.012 * rand::gen_range(0.7f32, 1.3), pb * 0.012 * rand::gen_range(0.7f32, 1.3));
         if ha > 0.0 {
-            if let Some(f) = g.roy.fronts.get_mut(&(b as u16, a as u16)) {
-                f.hit(ha);
-            }
+            apply_damage(g, &kb, ha);
         }
         if hb > 0.0 {
-            if let Some(f) = g.roy.fronts.get_mut(&(a as u16, b as u16)) {
-                f.hit(hb);
-            }
+            apply_damage(g, &ka, hb);
         }
     }
     // troops whose border has disappeared go back to the reserve

@@ -51,25 +51,30 @@ fn kind_color(kind: usize) -> Color {
 }
 
 // a troop card: a coloured square with the troop letter; a number when several are together
-pub fn draw_card(r: Rect, kind: usize, progress: Option<f32>, ready: bool, count: u32) {
+pub fn draw_card(r: Rect, kind: usize, progress: Option<f32>, ready: bool, count: u32, ghost: bool) {
     let mut col = kind_color(kind);
     if progress.is_some() {
         col = Color::new(col.r * 0.55, col.g * 0.55, col.b * 0.55, 1.0);
     }
-    draw_rectangle(r.x, r.y, r.w, r.h, col);
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, if ready { 4.0 } else { 2.0 }, if ready { YELLOW } else { WHITE });
-    ctext(KIND_LETTER[kind], r.x + r.w / 2.0, r.y + r.h * 0.42, r.h * 0.55, WHITE);
+    // a ghost card is faded: these troops are away on another frontline
+    let (fa, wa) = if ghost { (0.28, 0.5) } else { (1.0, 1.0) };
+    let white = Color::new(1.0, 1.0, 1.0, wa);
+    draw_rectangle(r.x, r.y, r.w, r.h, Color::new(col.r, col.g, col.b, fa));
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, if ready { 4.0 } else { 2.0 }, if ready { YELLOW } else { white });
+    ctext(KIND_LETTER[kind], r.x + r.w / 2.0, r.y + r.h * 0.42, r.h * 0.55, white);
     if let Some(p) = progress {
         draw_rectangle(r.x + 4.0, r.y + r.h - 12.0, (r.w - 8.0) * p.clamp(0.0, 1.0), 7.0, YELLOW);
         draw_rectangle_lines(r.x + 4.0, r.y + r.h - 12.0, r.w - 8.0, 7.0, 1.0, WHITE);
     } else if ready {
         ctext("READY", r.x + r.w / 2.0, r.y + r.h - 10.0, r.h * 0.2, YELLOW);
+    } else if ghost {
+        ctext("away", r.x + r.w / 2.0, r.y + r.h - 10.0, r.h * 0.2, Color::new(1.0, 1.0, 1.0, 0.7));
     }
     if count > 1 {
         let (bx, by, br) = (r.x + r.w - r.h * 0.2, r.y + r.h * 0.2, r.h * 0.2);
-        draw_circle(bx, by, br, Color::new(0.1, 0.1, 0.15, 1.0));
-        draw_circle_lines(bx, by, br, 2.0, WHITE);
-        ctext(&format!("{}", count), bx, by, br * 1.4, WHITE);
+        draw_circle(bx, by, br, Color::new(0.1, 0.1, 0.15, if ghost { 0.6 } else { 1.0 }));
+        draw_circle_lines(bx, by, br, 2.0, white);
+        ctext(&format!("{}", count), bx, by, br * 1.4, white);
     }
 }
 
@@ -180,8 +185,14 @@ fn status_color(g: &Game, e: usize) -> Color {
     }
 }
 
-fn troops_on(g: &Game, a: usize, b: usize) -> u32 {
-    g.roy.fronts.get(&(a as u16, b as u16)).map_or(0, |f| f.total())
+// the troops standing at a frontline right now (ghosts that are away do not count), as text
+fn troops_on(g: &Game, a: usize, b: usize) -> String {
+    let v = crate::front::view(g, a, b);
+    if v.lent.is_some() {
+        "away".to_string()
+    } else {
+        format!("{}", v.cnt[0] + v.cnt[1])
+    }
 }
 
 // the tray: one square for each of your frontlines
@@ -218,8 +229,8 @@ pub fn panel_geo(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) -> PanelGeo 
     let ph = l.fs * 1.6 + (cs + l.fs * 0.9) * 2.0 + l.fs * 0.3;
     let pw = (l.fs * 34.0).min(sw - 16.0);
     let (x0, y0) = (8.0, tray_y(l, sh) - ph - 6.0);
-    let f = g.roy.fronts.get(&(0, enemy as u16)).copied().unwrap_or_default();
-    let n_cards = (0..2).filter(|&k| f.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count();
+    let v = crate::front::view(g, 0, enemy);
+    let n_cards = (0..2).filter(|&k| v.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count();
     let plus = Rect::new(x0 + l.fs * 4.0 + n_cards as f32 * (cs + 8.0), y0 + l.fs * 1.6, cs, cs);
     PanelGeo { panel: Rect::new(x0, y0, pw, ph), plus }
 }
@@ -240,17 +251,26 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     // you
     let y = p.y + l.fs * 1.6;
     draw_text("You", p.x + 10.0, y + cs * 0.62, l.fs * 0.85, Color::new(0.9, 0.85, 0.6, 1.0));
-    let f = g.roy.fronts.get(&(0, enemy as u16)).copied().unwrap_or_default();
+    let v = crate::front::view(g, 0, enemy);
     let mut x = p.x + l.fs * 4.0;
     for k in 0..2 {
-        if f.cnt[k] > 0 {
-            draw_card(Rect::new(x, y, cs, cs), k, None, false, f.cnt[k] as u32);
+        if v.cnt[k] > 0 {
+            draw_card(Rect::new(x, y, cs, cs), k, None, false, v.cnt[k], v.lent.is_some());
             x += cs + 8.0;
         }
     }
     for c in g.cards.iter().filter(|c| c.enemy as usize == enemy) {
-        draw_card(Rect::new(x, y, cs, cs), c.kind, Some(1.0 - c.left / TRAIN_TIME[c.kind]), false, 1);
+        draw_card(Rect::new(x, y, cs, cs), c.kind, Some(1.0 - c.left / TRAIN_TIME[c.kind]), false, 1, false);
         x += cs + 8.0;
+    }
+    if let Some(dest) = v.lent {
+        let note = format!("away: defending vs Bot {}", dest);
+        let tw = measure_text(&note, None, (l.fs * 0.75) as u16, 1.0).width;
+        draw_text(&note, p.x + p.w - tw - 10.0, y + cs * 0.62, l.fs * 0.75, Color::new(0.9, 0.85, 0.5, 1.0));
+    } else if v.guests > 0 {
+        let note = format!("+{} from other frontlines", v.guests);
+        let tw = measure_text(&note, None, (l.fs * 0.75) as u16, 1.0).width;
+        draw_text(&note, p.x + p.w - tw - 10.0, y + cs * 0.62, l.fs * 0.75, Color::new(0.5, 0.95, 0.6, 1.0));
     }
     let can = g.roy.players[0].mil_done > 0;
     let r = gp.plus;
@@ -258,18 +278,18 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, WHITE);
     ctext("+", r.x + r.w / 2.0, r.y + r.h / 2.0, r.h * 0.85, WHITE);
     if !can {
-        draw_text("needs a finished Military Factory", r.x + r.w + 12.0, r.y + r.h * 0.62, l.fs * 0.75, GRAY);
+        draw_text("needs a Military Factory", r.x + r.w + 12.0, r.y + r.h * 0.62, l.fs * 0.75, GRAY);
     }
     // the enemy
     let y2 = y + cs + l.fs * 0.9;
     draw_text("Enemy", p.x + 10.0, y2 + cs * 0.62, l.fs * 0.85, Color::new(0.9, 0.85, 0.6, 1.0));
-    let fe = g.roy.fronts.get(&(enemy as u16, 0)).copied().unwrap_or_default();
+    let fe = crate::front::view(g, enemy, 0);
     let mut x = p.x + l.fs * 4.0;
     let mut any = false;
     for k in 0..2 {
         if fe.cnt[k] > 0 {
             any = true;
-            draw_card(Rect::new(x, y2, cs, cs), k, None, false, fe.cnt[k] as u32);
+            draw_card(Rect::new(x, y2, cs, cs), k, None, false, fe.cnt[k], fe.lent.is_some());
             x += cs + 8.0;
         }
     }

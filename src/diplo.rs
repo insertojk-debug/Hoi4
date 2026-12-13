@@ -65,6 +65,8 @@ pub fn declare_war(g: &mut Game, a: usize, b: usize) {
     del(&mut g.roy.ally_with[b], a);
     let t = g.roy.tick;
     g.roy.pending.push((a as u16, b as u16, t));
+    crate::front::reassign(g, a); // troops lent to other frontlines come back to this one
+    crate::front::reassign(g, b);
     let secs = secs_left(g, t);
     if b == 0 {
         g.say(&format!("Bot {} declared war on you! It begins in {}s - prepare!", a, secs));
@@ -101,6 +103,8 @@ pub fn step_pending(g: &mut Game) {
 pub fn make_peace(g: &mut Game, a: usize, b: usize) {
     del(&mut g.roy.war_with[a], b);
     del(&mut g.roy.war_with[b], a);
+    crate::front::reassign(g, a);
+    crate::front::reassign(g, b);
 }
 
 pub fn break_alliance(g: &mut Game, a: usize, b: usize) {
