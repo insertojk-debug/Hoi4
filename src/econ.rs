@@ -5,6 +5,21 @@ use crate::trade::PRODUCTS;
 use crate::game::*;
 use crate::world::*;
 
+// Keep tapping a troop in the training box and the troops you get per tap grow: x2, then x5. The price stays the same.
+pub const STREAK_GAP: f64 = 1.0; // seconds you may pause between taps before the run is over
+pub const STREAK_2X: f64 = 3.0; // seconds of non-stop tapping for x2
+pub const STREAK_5X: f64 = 7.0; // ... and for x5
+
+pub fn streak_mult(secs: f64) -> u32 {
+    if secs >= STREAK_5X {
+        5
+    } else if secs >= STREAK_2X {
+        2
+    } else {
+        1
+    }
+}
+
 pub struct Item {
     pub title: String,
     pub line2: String,
@@ -92,7 +107,7 @@ impl Game {
     }
 
     // the "+" beside a frontline's troops: train a troop that joins that frontline when it is done
-    pub fn train_start(&mut self, kind: usize, enemy: usize) -> Result<(), &'static str> {
+    pub fn train_start(&mut self, kind: usize, enemy: usize, n: u32) -> Result<(), &'static str> {
         if !self.has_capital(0) {
             return Err("Capital lost - you can't train");
         }
@@ -109,8 +124,34 @@ impl Game {
             return Err("Not enough stars");
         }
         self.roy.players[0].stars -= STAR_COST[kind];
-        self.cards.push(Card { kind, enemy: enemy as u16, left: TRAIN_TIME[kind] });
+        self.cards.push(Card { kind, enemy: enemy as u16, left: TRAIN_TIME[kind], n: n as u16 });
         Ok(())
+    }
+
+    // one tap on a troop in the training box: the longer you keep tapping, the more troops each tap makes
+    pub fn tap_train(&mut self, kind: usize, enemy: usize, now: f64) -> Result<u32, &'static str> {
+        let start = if now - self.streak_last > STREAK_GAP { now } else { self.streak_start };
+        let mult = streak_mult(now - start);
+        self.train_start(kind, enemy, mult)?;
+        self.streak_start = start;
+        self.streak_last = now;
+        Ok(mult)
+    }
+
+    // the current training multiplier and how far it is to the next one (0 to 1)
+    pub fn streak_state(&self, now: f64) -> (u32, f32) {
+        if now - self.streak_last > STREAK_GAP {
+            return (1, 0.0);
+        }
+        let t = now - self.streak_start;
+        let p = if t >= STREAK_5X {
+            1.0
+        } else if t >= STREAK_2X {
+            (t - STREAK_2X) / (STREAK_5X - STREAK_2X)
+        } else {
+            t / STREAK_2X
+        };
+        (streak_mult(t), p as f32)
     }
 
     // what a civilian factory in this slot converts: the resource of the ground and what it becomes

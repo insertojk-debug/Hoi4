@@ -215,6 +215,8 @@ impl Game {
             roy: Royale::new(),
             flush_t: 0.0,
             eco: false,
+            streak_start: 0.0,
+            streak_last: -100.0,
             trade: crate::trade::Trade::new(slot_res),
         }
     }

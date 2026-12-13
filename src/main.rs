@@ -47,6 +47,7 @@ async fn main() {
     let mut tray_scroll = 0.0f32; // the frontline squares can be scrolled sideways
     let mut tray_press: Option<(f32, f32, bool)> = None; // finger start x, scroll at start, moved
     let mut plus_open = false; // the troop choice after pressing a frontline's +
+    let mut plus_ax = 0.0f32; // where that box opened, so it stays put while you tap
     let mut lb_page = 0usize; // the leaderboard page: stars per second, land or troops
     let mut lb_press: Option<f32> = None; // where a finger went down on the leaderboard
     loop {
@@ -109,7 +110,7 @@ async fn main() {
             pinch_prev = None;
             if is_mouse_button_pressed(MouseButton::Left) {
                 let geo = g.panel.map(|(e, _)| panel_geo(&g, &l, sw, sh, e as usize));
-                let pm = geo.as_ref().map(|gp| plus_popup(&l, sw, gp));
+                let pm = geo.as_ref().map(|gp| plus_popup(&l, sw, gp, plus_ax));
                 let menu_geo = g.menu.as_ref().map(|m| {
                     let info = g.menu_content(m);
                     let hw = measure_text(&info.header, None, (l.fs * 0.9) as u16, 1.0).width + l.fs;
@@ -129,8 +130,8 @@ async fn main() {
                     } else {
                         for (k, r) in p.items.iter().enumerate() {
                             if r.contains(mouse) {
-                                match g.train_start(k, enemy) {
-                                    Ok(()) => g.say(&format!("Training {}", KIND_NAMES[k])),
+                                match g.tap_train(k, enemy, get_time()) {
+                                    Ok(mult) => g.say(&format!("Training {} x{}", KIND_NAMES[k], mult)),
                                     Err(e) => g.say(e),
                                 }
                             }
@@ -154,6 +155,7 @@ async fn main() {
                     let gp = geo.unwrap();
                     if gp.plus.contains(mouse) {
                         plus_open = !plus_open;
+                        plus_ax = gp.plus.x + gp.plus.w + 10.0;
                     }
                 } else if my > ty && my < sh - l.bar {
                     g.menu = None;
@@ -414,7 +416,7 @@ async fn main() {
         if let Some((enemy, _)) = g.panel {
             draw_panel(&g, &l, sw, sh, enemy as usize);
             if plus_open {
-                draw_plus_popup(&g, &l, sw, sh, enemy as usize);
+                draw_plus_popup(&g, &l, sw, sh, enemy as usize, plus_ax);
             }
         }
 

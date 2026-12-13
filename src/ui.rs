@@ -219,6 +219,8 @@ pub fn draw_tray(g: &Game, l: &Lay, sw: f32, sh: f32, scroll: f32, selected: Opt
     }
 }
 
+const SHOWN_CARDS: usize = 6; // training cards drawn in the panel; the rest are counted
+
 pub struct PanelGeo {
     pub panel: Rect,
     pub plus: Rect, // the "+" beside your troops: train a troop for this frontline
@@ -230,7 +232,7 @@ pub fn panel_geo(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) -> PanelGeo 
     let pw = (l.fs * 34.0).min(sw - 16.0);
     let (x0, y0) = (8.0, tray_y(l, sh) - ph - 6.0);
     let v = crate::front::view(g, 0, enemy);
-    let n_cards = (0..2).filter(|&k| v.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count();
+    let n_cards = (0..2).filter(|&k| v.cnt[k] > 0).count() + g.cards.iter().filter(|c| c.enemy as usize == enemy).count().min(SHOWN_CARDS);
     let plus = Rect::new(x0 + l.fs * 4.0 + n_cards as f32 * (cs + 8.0), y0 + l.fs * 1.6, cs, cs);
     PanelGeo { panel: Rect::new(x0, y0, pw, ph), plus }
 }
@@ -259,8 +261,9 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
             x += cs + 8.0;
         }
     }
-    for c in g.cards.iter().filter(|c| c.enemy as usize == enemy) {
-        draw_card(Rect::new(x, y, cs, cs), c.kind, Some(1.0 - c.left / TRAIN_TIME[c.kind]), false, 1, false);
+    let training: Vec<&Card> = g.cards.iter().filter(|c| c.enemy as usize == enemy).collect();
+    for c in training.iter().take(SHOWN_CARDS) {
+        draw_card(Rect::new(x, y, cs, cs), c.kind, Some(1.0 - c.left / TRAIN_TIME[c.kind]), false, c.n as u32, false);
         x += cs + 8.0;
     }
     if let Some(dest) = v.lent {
@@ -274,6 +277,10 @@ pub fn draw_panel(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
     }
     let can = g.roy.players[0].mil_done > 0;
     let r = gp.plus;
+    if training.len() > SHOWN_CARDS {
+        let more = format!("+{} more training", training.len() - SHOWN_CARDS);
+        draw_text(&more, r.x + r.w + 12.0, r.y + r.h * 0.9, l.fs * 0.65, Color::new(0.8, 0.85, 0.6, 1.0));
+    }
     draw_rectangle(r.x, r.y, r.w, r.h, if can { Color::new(0.22, 0.32, 0.5, 1.0) } else { Color::new(0.2, 0.2, 0.23, 1.0) });
     draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, WHITE);
     ctext("+", r.x + r.w / 2.0, r.y + r.h / 2.0, r.h * 0.85, WHITE);
@@ -355,11 +362,11 @@ pub struct PopupGeo {
     pub items: [Rect; 2],
 }
 
-pub fn plus_popup(l: &Lay, sw: f32, gp: &PanelGeo) -> PopupGeo {
+pub fn plus_popup(l: &Lay, sw: f32, gp: &PanelGeo, ax: f32) -> PopupGeo {
     let pw = (l.fs * 13.5).min(sw - 16.0);
     let (tb, bh, gap) = (l.fs * 1.3, l.fs * 2.3, 6.0);
     let ph = tb + 2.0 * bh + 3.0 * gap;
-    let x0 = (gp.plus.x + gp.plus.w + 10.0).min(sw - pw - 4.0).max(4.0);
+    let x0 = ax.min(sw - pw - 4.0).max(4.0); // stays where it opened, so you can keep tapping the same spot
     let y0 = gp.panel.y + l.fs * 0.3;
     PopupGeo {
         popup: Rect::new(x0, y0, pw, ph),
@@ -371,14 +378,26 @@ pub fn plus_popup(l: &Lay, sw: f32, gp: &PanelGeo) -> PopupGeo {
     }
 }
 
-pub fn draw_plus_popup(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
+pub fn draw_plus_popup(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize, ax: f32) {
     let gp = panel_geo(g, l, sw, sh, enemy);
-    let pg = plus_popup(l, sw, &gp);
+    let pg = plus_popup(l, sw, &gp, ax);
+    let (mult, prog) = g.streak_state(get_time());
     let p = pg.popup;
     draw_rectangle(p.x, p.y, p.w, p.h, Color::new(0.05, 0.06, 0.1, 0.97));
     draw_rectangle_lines(p.x, p.y, p.w, p.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
     draw_text(&format!("Train   Stars {:.0}", g.roy.players[0].stars), p.x + 10.0, p.y + l.fs * 0.95, l.fs * 0.85, WHITE);
     let c = pg.close;
+    // the tap streak: the multiplier and how far it is to the next one
+    let mcol = match mult {
+        5 => Color::new(1.0, 0.55, 0.1, 1.0),
+        2 => YELLOW,
+        _ => Color::new(0.75, 0.8, 0.9, 1.0),
+    };
+    let ml = format!("x{}", mult);
+    let mw = measure_text(&ml, None, (l.fs * 0.95) as u16, 1.0).width;
+    draw_text(&ml, c.x - mw - 8.0, p.y + l.fs * 0.98, l.fs * 0.95, mcol);
+    draw_rectangle(p.x + 6.0, p.y + c.h - 6.0, c.x - p.x - 12.0, 4.0, Color::new(0.2, 0.22, 0.3, 1.0));
+    draw_rectangle(p.x + 6.0, p.y + c.h - 6.0, (c.x - p.x - 12.0) * prog, 4.0, mcol);
     draw_rectangle(c.x, c.y, c.w, c.h, Color::new(0.6, 0.15, 0.15, 1.0));
     draw_rectangle_lines(c.x, c.y, c.w, c.h, 2.0, WHITE);
     ctext("X", c.x + c.w / 2.0, c.y + c.h / 2.0, c.h * 0.75, WHITE);
@@ -388,6 +407,7 @@ pub fn draw_plus_popup(g: &Game, l: &Lay, sw: f32, sh: f32, enemy: usize) {
         draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.75, 0.8, 0.95, 0.8));
         let fg = if ok { WHITE } else { Color::new(0.55, 0.55, 0.58, 1.0) };
         ctext(KIND_NAMES[k], r.x + r.w / 2.0, r.y + r.h * 0.34, l.fs * 0.85, fg);
-        ctext(&format!("{} stars", STAR_COST[k] as i32), r.x + r.w / 2.0, r.y + r.h * 0.72, l.fs * 0.75, fg);
+        let cost = if mult > 1 { format!("{} stars = {} troops", STAR_COST[k] as i32, mult) } else { format!("{} stars", STAR_COST[k] as i32) };
+        ctext(&cost, r.x + r.w / 2.0, r.y + r.h * 0.72, l.fs * 0.75, fg);
     }
 }

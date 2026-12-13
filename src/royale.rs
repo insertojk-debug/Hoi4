@@ -1,7 +1,7 @@
 use macroquad::prelude::*;
 use std::collections::HashMap;
 
-use crate::front::{add_troop, claim_slot, set_owner, troops_of, BSet, Front};
+use crate::front::{add_troop, claim_slot, redistribute, set_owner, troops_of, BSet, Front};
 use crate::game::*;
 use crate::world::*;
 
@@ -33,6 +33,8 @@ pub struct Royale {
     pub borders: HashMap<(u16, u16), BSet>,
     pub nbrs: Vec<Vec<u16>>, // nations sharing a border
     pub fronts: HashMap<(u16, u16), Front>,
+    pub reserve: Vec<Front>, // armies that have no frontline right now
+
     pub started: bool,
     pub over: Option<bool>,
     pub focus: Option<usize>, // tile your natural growth is steered toward
@@ -58,6 +60,7 @@ impl Royale {
             borders: HashMap::new(),
             nbrs: vec![],
             fronts: HashMap::new(),
+            reserve: vec![],
             started: false,
             over: None,
             focus: None,
@@ -120,6 +123,7 @@ fn region_weight(lon: f32, lat: f32) -> f32 {
 // start a fresh game on the existing world: all land is free, 500 bots pick their first slot
 pub fn init(g: &mut Game) {
     g.eco = false;
+    g.streak_last = -100.0;
     g.trade.reset();
     g.armies.clear();
     g.cards.clear();
@@ -148,6 +152,7 @@ pub fn init(g: &mut Game) {
     r.owned = vec![vec![]; PLAYERS];
     r.oslot = vec![0; SW * SH];
     r.nbrs = vec![vec![]; PLAYERS];
+    r.reserve = vec![Front::default(); PLAYERS];
     r.war_with = vec![vec![]; PLAYERS];
     r.ally_with = vec![vec![]; PLAYERS];
     for i in 0..PLAYERS {
@@ -291,7 +296,17 @@ pub fn eliminate(g: &mut Game, d: usize) {
     g.roy.players[d].alive = false;
     g.roy.alive -= 1;
     g.armies.retain(|a| a.owner != d);
+    // the armies of other nations that stood against it are not deleted: they are divided among their other frontlines
+    let facing: Vec<u16> = g.roy.fronts.keys().filter(|&&(a, b)| b as usize == d && a as usize != d).map(|&(a, _)| a).collect();
+    for a in facing {
+        if let Some(army) = g.roy.fronts.remove(&(a, d as u16)) {
+            if g.roy.players[a as usize].alive {
+                redistribute(g, a as usize, army, Some(d as u16));
+            }
+        }
+    }
     g.roy.fronts.retain(|&(a, b), _| a as usize != d && b as usize != d);
+    g.roy.reserve[d] = Front::default();
     crate::diplo::clear(g, d);
     if d == 0 {
         g.cards.clear();
@@ -405,7 +420,17 @@ pub fn step(g: &mut Game) {
     // a trained troop joins its frontline by itself
     for i in done.into_iter().rev() {
         let c = g.cards.remove(i);
-        add_troop(g, 0, c.enemy as usize, c.kind);
+        if g.roy.borders.contains_key(&(0, c.enemy)) {
+            for _ in 0..c.n {
+                add_troop(g, 0, c.enemy as usize, c.kind);
+            }
+        } else {
+            // its frontline has gone while it trained: the troops go to the other frontlines
+            let mut army = Front::default();
+            army.cnt[c.kind] = c.n;
+            army.hp[c.kind] = HP[c.kind] * c.n as f32;
+            redistribute(g, 0, army, Some(c.enemy));
+        }
     }
     if g.roy.started && t % 5 == 0 {
         crate::front::compute_band(g);
@@ -430,7 +455,7 @@ pub fn draw(g: &Game, fs: f32, top: f32, sw: f32, sh: f32, page: usize) {
             PLAYERS,
             me.land as f32 / r.total_land as f32 * 100.0,
             me.stars,
-            troops_of(g, 0) + g.cards.len() as u32,
+            troops_of(g, 0) + g.cards.iter().map(|c| c.n as u32).sum::<u32>(),
             r.rank
         )
     };

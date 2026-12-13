@@ -265,10 +265,51 @@ pub fn add_troop(g: &mut Game, owner: usize, enemy: usize, kind: usize) {
 }
 
 pub fn troops_of(g: &Game, owner: usize) -> u32 {
-    g.roy.nbrs[owner]
+    let on_fronts: u32 = g.roy.nbrs[owner]
         .iter()
         .map(|&e| g.roy.fronts.get(&(owner as u16, e)).map_or(0, |f| f.total()))
-        .sum()
+        .sum();
+    on_fronts + g.roy.reserve[owner].total()
+}
+
+// add troops of one kind (with their total hit points) to a nation's frontline
+fn give(g: &mut Game, o: usize, e: usize, kind: usize, n: u16, hp: f32) {
+    let f = g.roy.fronts.entry((o as u16, e as u16)).or_default();
+    f.cnt[kind] += n;
+    f.hp[kind] += hp;
+}
+
+// An army that has no frontline to stand on (its war is over, or the border is gone) is never thrown away:
+// it is divided evenly among all the nation's other frontlines, or waits in reserve until there is one.
+pub fn redistribute(g: &mut Game, o: usize, army: Front, skip: Option<u16>) {
+    if army.total() == 0 {
+        return;
+    }
+    let mut targets: Vec<u16> = g.roy.nbrs[o].iter().copied().filter(|&e| Some(e) != skip).collect();
+    if targets.is_empty() {
+        let r = &mut g.roy.reserve[o];
+        for k in 0..2 {
+            r.cnt[k] += army.cnt[k];
+            r.hp[k] += army.hp[k];
+        }
+        return;
+    }
+    targets.sort_by_key(|&e| g.roy.fronts.get(&(o as u16, e)).map_or(0, |f| f.total())); // the thinnest frontlines first
+    let mut i = 0;
+    for k in 0..2 {
+        let n = army.cnt[k];
+        if n == 0 {
+            continue;
+        }
+        let unit = army.hp[k] / n as f32;
+        for _ in 0..n {
+            give(g, o, targets[i % targets.len()] as usize, k, 1, unit);
+            i += 1;
+        }
+    }
+    if o == 0 {
+        g.say("Your army was divided among your frontlines");
+    }
 }
 
 fn do_captures(g: &mut Game, att: usize, def: usize, rate: f32) {
@@ -369,6 +410,10 @@ pub fn step(g: &mut Game) {
     if g.roy.tick % 5 == 0 {
         for o in 0..PLAYERS {
             if g.roy.players[o].alive {
+                if g.roy.reserve[o].total() > 0 && !g.roy.nbrs[o].is_empty() {
+                    let army = std::mem::take(&mut g.roy.reserve[o]); // a frontline exists again: the reserve goes there
+                    redistribute(g, o, army, None);
+                }
                 reassign(g, o);
             }
         }
@@ -408,7 +453,7 @@ pub fn step(g: &mut Game) {
             apply_damage(g, &ka, hb);
         }
     }
-    // troops whose border has disappeared go back to the reserve
+    // troops whose border has disappeared are divided among the other frontlines
     if g.roy.tick % 20 == 0 {
         let stranded: Vec<(u16, u16)> = g
             .roy
@@ -418,14 +463,8 @@ pub fn step(g: &mut Game) {
             .map(|(&k, _)| k)
             .collect();
         for (a, b) in stranded {
-            let target = g.roy.nbrs[a as usize].first().copied();
-            if let Some(e) = target {
-                let fr = g.roy.fronts.remove(&(a, b)).unwrap();
-                for k in 0..2 {
-                    for _ in 0..fr.cnt[k] {
-                        add_troop(g, a as usize, e as usize, k);
-                    }
-                }
+            if let Some(army) = g.roy.fronts.remove(&(a, b)) {
+                redistribute(g, a as usize, army, Some(b));
             }
         }
     }

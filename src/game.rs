@@ -30,6 +30,7 @@ pub struct Card {
     pub kind: usize,
     pub enemy: u16, // the frontline it will join when it is trained
     pub left: f32,  // ticks left
+    pub n: u16,     // how many troops it makes (more when you keep tapping)
 }
 
 // the small tiles
@@ -107,6 +108,8 @@ pub struct Game {
     pub roy: Royale,
     pub flush_t: f32,
     pub eco: bool, // the Economy view: the map shows natural resources
+    pub streak_start: f64, // when the current run of training taps began (real seconds)
+    pub streak_last: f64,  // when the last training tap was
     pub trade: crate::trade::Trade, // railways, trains and the goods they carry
 }
 
