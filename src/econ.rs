@@ -225,7 +225,7 @@ impl Game {
                     return mk(format!("{}{}: ready in {}", cap, name, secs(self.bld_done[s] - self.roy.tick, speed)));
                 }
                 if b == 1 {
-                    return mk(format!("{}{}: {}, {} railway(s) - each trade pays 1 star", cap, name, self.ground_text(s), self.trade.adj[s].len()));
+                    return mk(format!("{}{}: {}", cap, name, crate::trade::stage_text(self, s)));
                 }
                 if b == 2 {
                     return mk(format!("{}{}: troops train faster - press + below", cap, name));

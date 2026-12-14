@@ -2,6 +2,7 @@ use macroquad::prelude::*;
 
 use crate::game::*;
 use crate::resources::{res_color, LEVEL_NAMES, RES_NAMES};
+use crate::royale::owner_color;
 use crate::trade::{PRODUCTS, TRAIN_SPEED};
 use crate::ui::{ctext, Lay};
 use crate::world::*;
@@ -114,6 +115,77 @@ pub fn draw_trains(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
             let txt = format!("{}s", secs);
             draw_text(&txt, c.x - size * 0.45 + 1.0, c.y - size * 0.55 + 1.0, l.fs * 0.6, BLACK);
             draw_text(&txt, c.x - size * 0.45, c.y - size * 0.55, l.fs * 0.6, WHITE);
+        }
+    }
+}
+
+// the buildings of each Civilian Investment (Local Government, Extractor, Refinery, Station) and the roads between them
+pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
+    let tile = S as f32 * scale;
+    if tile < 4.0 {
+        return; // too far away to see them
+    }
+    let t = g.roy.tick;
+    let size = (tile * 1.5).clamp(6.0, 18.0);
+    let w = (tile * 0.5).clamp(1.5, 5.0);
+    const COLS: [[f32; 3]; 4] = [[0.92, 0.92, 0.96], [0.55, 0.38, 0.22], [0.85, 0.40, 0.15], [0.30, 0.50, 0.85]];
+    const LET: [&str; 4] = ["G", "E", "R", "T"];
+    for (s, inv) in g.trade.inv.iter().enumerate() {
+        let inv = match inv {
+            Some(i) => i,
+            None => continue,
+        };
+        let p0 = to_screen(g.cells.pos(inv.cells[0] as usize));
+        if p0.x < -150.0 || p0.x > sw + 150.0 || p0.y < l.top - 150.0 || p0.y > ty + 150.0 {
+            continue;
+        }
+        let at = |c: u32| to_screen(g.cells.pos(c as usize));
+        for r in inv.road.iter() {
+            let n = r.path.len();
+            if n < 2 {
+                continue;
+            }
+            let built = if r.need <= 0.0 { n - 1 } else { ((r.built(t) / r.need).clamp(0.0, 1.0) * (n - 1) as f32) as usize };
+            let started = t >= r.start;
+            let mut prev = at(r.path[0]);
+            for i in 1..n {
+                let p = at(r.path[i]);
+                if started && i <= built {
+                    draw_line(prev.x, prev.y, p.x, p.y, w, Color::new(0.62, 0.58, 0.52, 1.0));
+                } else {
+                    draw_line(prev.x, prev.y, p.x, p.y, w * 0.6, Color::new(0.62, 0.58, 0.52, 0.3));
+                }
+                prev = p;
+            }
+        }
+        let kind = g.trade.slot_res[s].0.min(2);
+        for c in &inv.cargo {
+            let r = &inv.road[c.road as usize];
+            let n = r.path.len();
+            if n < 2 {
+                continue;
+            }
+            let p = c.pos.clamp(0.0, (n - 1) as f32 - 0.001);
+            let i = p.floor() as usize;
+            let (a, b) = (at(r.path[i]), at(r.path[i + 1]));
+            let pt = a + (b - a) * (p - i as f32);
+            // raw material is pale, finished goods are strong
+            draw_circle(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), res_color(kind, if c.road == 0 { 0 } else { 2 }));
+            draw_circle_lines(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), 1.0, WHITE);
+        }
+        let out = owner_color(g, g.bld_owner[s] as usize);
+        for b in 0..4 {
+            let c = at(inv.cells[b]);
+            let r = Rect::new(c.x - size / 2.0, c.y - size / 2.0, size, size);
+            if t >= inv.done[b] {
+                let k = COLS[b];
+                draw_rectangle(r.x, r.y, r.w, r.h, Color::new(k[0], k[1], k[2], 1.0));
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, out);
+                let dark = b == 0;
+                ctext(LET[b], c.x, c.y, size * 0.75, if dark { BLACK } else { WHITE });
+            } else {
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(1.0, 1.0, 1.0, 0.35)); // not built yet
+            }
         }
     }
 }

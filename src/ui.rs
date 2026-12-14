@@ -139,7 +139,9 @@ pub fn draw_menu(g: &Game, l: &Lay, sw: f32, sh: f32, anchor: Vec2) {
     let (panel, items) = menu_layout(l, sw, sh, anchor, info.items.len(), hw);
     draw_rectangle(panel.x, panel.y, panel.w, panel.h, Color::new(0.05, 0.06, 0.1, 0.94));
     draw_rectangle_lines(panel.x, panel.y, panel.w, panel.h, 2.0, Color::new(0.6, 0.65, 0.8, 1.0));
-    ctext(&info.header, panel.x + panel.w / 2.0, panel.y + l.fs * 0.75, l.fs * 0.9, WHITE);
+    // a long header is drawn smaller so that it stays inside the panel and the screen
+    let hf = l.fs * 0.9 * ((panel.w - l.fs) / (hw - l.fs).max(1.0)).min(1.0);
+    ctext(&info.header, panel.x + panel.w / 2.0, panel.y + l.fs * 0.75, hf, WHITE);
     for (k, r) in items.iter().enumerate() {
         let it = &info.items[k];
         let bg = if it.ok { Color::new(0.22, 0.30, 0.45, 1.0) } else { Color::new(0.20, 0.20, 0.22, 1.0) };

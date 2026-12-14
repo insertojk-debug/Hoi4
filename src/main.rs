@@ -357,9 +357,13 @@ async fn main() {
             draw_circle_lines(c.x, c.y, (l.fs * 0.7).max(g.provs[cp].sp * scale * 0.6), 3.0, col);
         }
         draw_rails(&g, &l, sw, ty, &to_screen, scale);
+        draw_invest(&g, &l, sw, ty, &to_screen, scale);
         // factories on the building slots
         for &su in &g.bslots {
             let s = su as usize;
+            if tile_px >= 6.0 && g.bld[s] == 1 && g.trade.inv[s].is_some() {
+                continue; // zoomed in: its own buildings are drawn instead of the one icon
+            }
             let cl = g.provs[s].sp * scale;
             if cl < l.fs * 0.7 {
                 continue;
