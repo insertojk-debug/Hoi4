@@ -3,7 +3,7 @@ use macroquad::prelude::*;
 use crate::game::*;
 use crate::resources::{res_color, LEVEL_NAMES, RES_NAMES};
 use crate::royale::owner_color;
-use crate::trade::{PRODUCTS, TRAIN_SPEED};
+use crate::trade::{label, ANIM_CARGO, ANIM_TRAIN, PRODUCTS};
 use crate::ui::{ctext, Lay};
 use crate::world::*;
 
@@ -65,7 +65,7 @@ pub fn draw_rails(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) 
         if n < 2 {
             continue;
         }
-        let built = ((r.built / r.need).min(1.0) * (n - 1) as f32) as usize;
+        let built = ((r.built(g.roy.tick) / r.need).min(1.0) * (n - 1) as f32) as usize;
         let mut prev = to_screen(g.cells.pos(r.path[0] as usize));
         for i in 1..n {
             let p = to_screen(g.cells.pos(r.path[i] as usize));
@@ -80,46 +80,70 @@ pub fn draw_rails(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) 
     }
 }
 
-// the trains: a coloured wagon for the goods it carries and, for yours, the seconds until it arrives
+// The trains are only a picture: on every finished railway two wagons shuttle slowly to and fro, one for the goods of each end.
+// Nothing here is simulated; where a wagon is depends only on the clock.
 pub fn draw_trains(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
     let tile = S as f32 * scale;
     let all = tile >= 2.5;
     let size = (tile * 1.5).clamp(6.0, 14.0);
-    for t in &g.trade.trains {
-        if t.owner != 0 && !all {
+    let now = g.roy.tick;
+    let tf = now as f32;
+    let m = 250.0;
+    for (id, r) in g.trade.rails.iter() {
+        if (r.owner != 0 && !all) || !r.done(now) || r.path.len() < 2 {
             continue;
         }
-        let r = match g.trade.rails.get(&t.rail) {
-            Some(r) => r,
-            None => continue,
-        };
-        let n = r.path.len();
-        if n < 2 {
+        let pa = to_screen(g.provs[r.a as usize].pos);
+        let pb = to_screen(g.provs[r.b as usize].pos);
+        if pa.x.max(pb.x) < -m || pa.x.min(pb.x) > sw + m || pa.y.max(pb.y) < l.top - m || pa.y.min(pb.y) > ty + m {
             continue;
         }
-        let last = (n - 1) as f32;
-        let p = (if t.fwd { t.pos } else { last - t.pos }).clamp(0.0, last - 0.001);
-        let i = p.floor() as usize;
-        let f = p - i as f32;
-        let a = to_screen(g.cells.pos(r.path[i] as usize));
-        let b = to_screen(g.cells.pos(r.path[i + 1] as usize));
-        let c = a + (b - a) * f;
-        if c.x < -size || c.x > sw + size || c.y < l.top - size || c.y > ty + size {
-            continue;
-        }
-        let col = res_color(t.kind, 2);
-        draw_rectangle(c.x - size / 2.0, c.y - size * 0.35, size, size * 0.7, col);
-        draw_rectangle_lines(c.x - size / 2.0, c.y - size * 0.35, size, size * 0.7, 2.0, WHITE);
-        if t.owner == 0 {
-            let secs = ((last - t.pos).max(0.0) / TRAIN_SPEED * 0.2 / SPEEDS[g.speed_i]).ceil() as i32;
-            let txt = format!("{}s", secs);
-            draw_text(&txt, c.x - size * 0.45 + 1.0, c.y - size * 0.55 + 1.0, l.fs * 0.6, BLACK);
-            draw_text(&txt, c.x - size * 0.45, c.y - size * 0.55, l.fs * 0.6, WHITE);
+        let last = (r.path.len() - 1) as f32;
+        for dir in 0..2usize {
+            let d = (tf * ANIM_TRAIN + *id as f32 * 7.3 + dir as f32 * last) % (2.0 * last);
+            let p = if d > last { 2.0 * last - d } else { d }.clamp(0.0, last - 0.001);
+            let i = p.floor() as usize;
+            let (a, b) = (to_screen(g.cells.pos(r.path[i] as usize)), to_screen(g.cells.pos(r.path[i + 1] as usize)));
+            let c = a + (b - a) * (p - i as f32);
+            let kind = g.trade.slot_res[if dir == 0 { r.a } else { r.b } as usize].0.min(2);
+            draw_rectangle(c.x - size / 2.0, c.y - size * 0.35, size, size * 0.7, res_color(kind, 2));
+            draw_rectangle_lines(c.x - size / 2.0, c.y - size * 0.35, size, size * 0.7, 2.0, WHITE);
         }
     }
 }
 
-// the buildings of each Civilian Investment (Local Government, Extractor, Refinery, Station) and the roads between them
+// the seconds on each of your running industries: the time until its current round is done
+pub fn draw_industry_labels(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
+    let tile = S as f32 * scale;
+    for &su in &g.bslots {
+        let s = su as usize;
+        if g.bld[s] != 1 || g.bld_owner[s] != 0 {
+            continue;
+        }
+        let txt = match label(g, s) {
+            Some(t) => t,
+            None => continue,
+        };
+        let c = if tile >= 6.0 {
+            let inv = g.trade.inv[s].as_ref().unwrap();
+            let p = to_screen(g.cells.pos(inv.cells[0] as usize));
+            vec2(p.x, p.y - (tile * 1.5).clamp(6.0, 18.0))
+        } else {
+            let p = to_screen(g.provs[s].pos);
+            vec2(p.x, p.y - ((g.provs[s].sp * scale * 0.42).max(l.fs * 0.55) / 2.0 + 6.0))
+        };
+        if c.x < 0.0 || c.x > sw || c.y < l.top || c.y > ty {
+            continue;
+        }
+        if g.provs[s].sp * scale < l.fs * 0.7 {
+            continue; // too small to label
+        }
+        ctext(&txt, c.x + 1.0, c.y + 1.0, l.fs * 0.6, BLACK);
+        ctext(&txt, c.x, c.y, l.fs * 0.6, WHITE);
+    }
+}
+
+// the buildings of each Civilian Industry (Local Government, Extractor, Refinery, Station) and the roads between them
 pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
     let tile = S as f32 * scale;
     if tile < 4.0 {
@@ -159,19 +183,22 @@ pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
             }
         }
         let kind = g.trade.slot_res[s].0.min(2);
-        for c in &inv.cargo {
-            let r = &inv.road[c.road as usize];
-            let n = r.path.len();
-            if n < 2 {
-                continue;
+        // a picture of material on the roads: a pale dot to the Refinery, a strong one to the Station; no timer behind it
+        if t >= inv.done[3] && inv.road.iter().all(|r| r.done(t)) {
+            for (ri, r) in inv.road.iter().enumerate() {
+                let n = r.path.len();
+                if n < 2 {
+                    continue;
+                }
+                let span = (n - 1) as f32;
+                let p = (t as f32 * ANIM_CARGO + s as f32 * 3.7 + ri as f32 * 5.0) % (span + 2.0);
+                let p = p.min(span - 0.001);
+                let i = p.floor() as usize;
+                let (a, b) = (at(r.path[i]), at(r.path[i + 1]));
+                let pt = a + (b - a) * (p - i as f32);
+                draw_circle(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), res_color(kind, if ri == 0 { 0 } else { 2 }));
+                draw_circle_lines(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), 1.0, WHITE);
             }
-            let p = c.pos.clamp(0.0, (n - 1) as f32 - 0.001);
-            let i = p.floor() as usize;
-            let (a, b) = (at(r.path[i]), at(r.path[i + 1]));
-            let pt = a + (b - a) * (p - i as f32);
-            // raw material is pale, finished goods are strong
-            draw_circle(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), res_color(kind, if c.road == 0 { 0 } else { 2 }));
-            draw_circle_lines(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), 1.0, WHITE);
         }
         let out = owner_color(g, g.bld_owner[s] as usize);
         for b in 0..4 {

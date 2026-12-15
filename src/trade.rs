@@ -9,50 +9,55 @@ use crate::world::*;
 pub const PRODUCTS: [&str; 3] = ["Food", "Steel", "Fuel"]; // what Raw, Iron and Gas are refined into
 pub const PRODUCT_LETTERS: [&str; 3] = ["Fd", "St", "Fu"];
 
-// A Civilian Investment grows into a small chain, each step taking time (ticks at normal speed):
+// A Civilian Industry grows into a small chain, each step taking time (ticks):
 // the Local Government, then the Extractor, the Refinery and the Transportation Station one after another.
 pub const GOV_TICKS: u32 = 30;
 pub const EXTRACTOR_TICKS: u32 = 20;
 pub const REFINERY_TICKS: u32 = 20;
 pub const STATION_TICKS: u32 = 20;
 pub const ROAD_TICKS_PER_TILE: f32 = 3.0; // the Extractor builds a road to the Refinery, the Refinery one to the Station
-pub const RAIL_TICKS_PER_TILE: f32 = 5.0; // the Station builds railways to the Stations of other investments
-pub const CARGO_SPEED: f32 = 0.4; // tiles per tick on a road
-pub const TRAIN_SPEED: f32 = 0.15; // tiles per tick on a railway
-pub const EXTRACT_TICKS: [f32; 3] = [24.0, 16.0, 10.0]; // one extraction at stat 1.0 on poor, medium and rich ground
-pub const REFINE_TICKS: f32 = 12.0;
-pub const LOAD_TICKS: f32 = 8.0;
+pub const RAIL_TICKS_PER_TILE: f32 = 5.0; // the Station builds railways to the Stations of other industries
+
+// Once it is built an industry is not simulated unit by unit. It just has a timer ("seconds"; one second is
+// SEC ticks, what the clock shows at the starting x2 speed). A round takes a random time:
+//   extracting 1-2 s (poor ground), 2-3 s (medium) or 3-4 s (rich) + refining 3 s  = 4-7 s together,
+//   + 3-5 s for the transport inside the industry                                   = 7-12 s,
+// then the goods ride Station to Station, which takes as long as the distance between the two industries.
+pub const SEC: f32 = 10.0;
+pub const EXTRACT_SECS: [(f32, f32); 3] = [(1.0, 2.0), (2.0, 3.0), (3.0, 4.0)];
+pub const REFINE_SECS: f32 = 3.0;
+pub const INNER_SECS: (f32, f32) = (3.0, 5.0);
+pub const TRIP_TICKS_PER_TILE: f32 = 4.0;
 pub const ACTION_STARS: f32 = 0.1; // each extraction, each transformation and each transport pays this
-pub const STAT_GAIN: f32 = 0.1; // goods that arrive improve the Extractor, Refinery and Station of the investment by this
+pub const STAT_GAIN: f32 = 0.1; // goods that arrive improve the Extractor, Refinery and Station of the industry by this
 pub const STAT_MAX: f32 = 3.0;
-const BUF_CAP: u32 = 4; // goods waiting at one step before the step before it stops
-const LINKS: usize = 2; // a new Station builds railways to this many other investments
-const MAX_BFS: usize = 6000;
+// the moving trains and cargo on the map are only a picture: they are slow and do not depend on any timer
+pub const ANIM_TRAIN: f32 = 0.08; // tiles per tick
+pub const ANIM_CARGO: f32 = 0.08;
+const BUF_CAP: u32 = 4; // finished goods that may wait for a railway before the industry pauses
+const LINKS: usize = 2; // a new Station builds railways to this many other industries
+const MAX_BFS: usize = 2500;
+const NONE: u32 = u32::MAX;
 
 pub struct Rail {
     pub a: u16, // the two investment slots it joins
     pub b: u16,
     pub owner: u16,
     pub path: Vec<u32>, // the tiles of the track, from the Station of a to the Station of b
-    pub built: f32,
+    pub start: u32,
     pub need: f32,
 }
 
 impl Rail {
-    pub fn done(&self) -> bool {
-        self.built >= self.need
+    pub fn built(&self, t: u32) -> f32 {
+        t.saturating_sub(self.start) as f32
+    }
+    pub fn done(&self, t: u32) -> bool {
+        self.built(t) >= self.need
     }
 }
 
-pub struct Train {
-    pub rail: u32,
-    pub fwd: bool, // going from a to b
-    pub pos: f32,  // tiles travelled
-    pub kind: u8,  // 0 Food, 1 Steel, 2 Fuel
-    pub owner: u16,
-}
-
-// a road inside an investment; it is built from tick `start` on
+// a road inside an industry; it is built from tick `start` on
 pub struct Road {
     pub path: Vec<u32>,
     pub start: u32,
@@ -66,34 +71,24 @@ impl Road {
     pub fn done(&self, t: u32) -> bool {
         self.built(t) >= self.need
     }
-    pub fn len(&self) -> f32 {
-        (self.path.len().max(1) - 1) as f32
-    }
-}
-
-pub struct Cargo {
-    pub road: u8, // 0: Extractor to Refinery (raw material), 1: Refinery to Station (goods)
-    pub pos: f32,
 }
 
 pub struct Invest {
     pub cells: [u32; 4], // the tiles of the Local Government, Extractor, Refinery and Transportation Station
     pub done: [u32; 4],  // the tick each of them is finished
     pub road: [Road; 2],
-    pub lv: [f32; 3], // stats of the Extractor, the Refinery and the Station
-    pub work: [f32; 3], // progress of the current extraction, transformation and loading
-    pub refi_q: u32,  // raw material waiting at the Refinery
-    pub ts_q: u32,    // goods waiting at the Station
-    pub cargo: Vec<Cargo>,
-    pub planned: bool, // the Station has planned its railways
+    pub lv: [f32; 3],   // stats of the Extractor, the Refinery and the Station
+    pub cycle_end: u32, // when the current round inside the industry ends (NONE: no round running)
+    pub stock: u32,     // finished goods waiting at the Station for a railway
+    pub ships: VecDeque<(u32, u16)>, // goods on their way: arrival tick and destination slot
+    pub planned: bool,  // the Station has planned its railways
 }
 
 pub struct Trade {
     pub rails: HashMap<u32, Rail>,
     next: u32,
     pub adj: Vec<Vec<u32>>, // per slot: the railways that end there
-    pub trains: Vec<Train>,
-    pub inv: Vec<Option<Invest>>, // per slot: its Civilian Investment once it is built
+    pub inv: Vec<Option<Invest>>, // per slot: its Civilian Industry once it is built
     pub slot_res: Vec<(u8, u8)>,  // per slot: the resource of its ground and how rich it is
     stamp: Vec<u32>,
     prev: Vec<u32>,
@@ -108,7 +103,6 @@ impl Trade {
             rails: HashMap::new(),
             next: 1,
             adj: vec![vec![]; n],
-            trains: vec![],
             inv: (0..n).map(|_| None).collect(),
             slot_res,
             stamp: vec![0; SW * SH],
@@ -120,7 +114,6 @@ impl Trade {
 
     pub fn reset(&mut self) {
         self.rails.clear();
-        self.trains.clear();
         for a in self.adj.iter_mut() {
             a.clear();
         }
@@ -189,7 +182,7 @@ fn road(g: &mut Game, o: u16, a: u32, b: u32, start: u32) -> Road {
     Road { path, start, need }
 }
 
-// a finished Civilian Investment: choose where the other buildings stand and when each will be ready
+// a finished Civilian Industry: choose where the other buildings stand and when each will be ready
 fn make_invest(g: &mut Game, s: usize) -> Invest {
     let o = g.bld_owner[s];
     let center = g.provs[s].pos;
@@ -227,10 +220,9 @@ fn make_invest(g: &mut Game, s: usize) -> Invest {
         done: [d0, d1, d2, d3],
         road: [r0, r1],
         lv: [1.0; 3],
-        work: [0.0; 3],
-        refi_q: 0,
-        ts_q: 0,
-        cargo: vec![],
+        cycle_end: NONE,
+        stock: 0,
+        ships: VecDeque::new(),
         planned: false,
     }
 }
@@ -258,7 +250,7 @@ fn plan_rails(g: &mut Game, s: usize, from: u32) {
     cands.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let have = g.trade.adj[s].len();
     let mut made = 0;
-    for &(_, b, to) in cands.iter().take(6) {
+    for &(_, b, to) in cands.iter().take(4) {
         if have + made >= LINKS {
             break;
         }
@@ -271,7 +263,7 @@ fn plan_rails(g: &mut Game, s: usize, from: u32) {
             let need = path.len() as f32 * RAIL_TICKS_PER_TILE;
             let id = g.trade.next;
             g.trade.next += 1;
-            g.trade.rails.insert(id, Rail { a: s as u16, b: b as u16, owner: o, path, built: 0.0, need });
+            g.trade.rails.insert(id, Rail { a: s as u16, b: b as u16, owner: o, path, start: t, need });
             g.trade.adj[s].push(id);
             g.trade.adj[b].push(id);
             made += 1;
@@ -279,7 +271,7 @@ fn plan_rails(g: &mut Game, s: usize, from: u32) {
     }
 }
 
-// an investment changed hands: its railways are gone (its buildings stay and work for the new owner)
+// an industry changed hands: its railways are gone (its buildings stay and work for the new owner)
 pub fn factory_lost(g: &mut Game, s: usize) {
     let ids: Vec<u32> = g.trade.adj[s].clone();
     for id in ids {
@@ -291,10 +283,9 @@ pub fn factory_lost(g: &mut Game, s: usize) {
     g.trade.adj[s].clear();
     if let Some(inv) = g.trade.inv[s].as_mut() {
         inv.planned = false;
-        inv.cargo.clear();
-        inv.refi_q = 0;
-        inv.ts_q = 0;
-        inv.work = [0.0; 3];
+        inv.ships.clear();
+        inv.stock = 0;
+        inv.cycle_end = NONE;
     }
 }
 
@@ -306,19 +297,19 @@ fn pay(g: &mut Game, o: usize, x: f32) {
     }
 }
 
-// a finished railway from this slot to a running Station of the same nation, if there is one
-fn pick_dest(g: &Game, s: usize, t: u32) -> Option<(u32, bool)> {
+// a finished railway from this slot to a running Station of the same nation, if there is one: its length and where it leads
+fn pick_dest(g: &Game, s: usize, t: u32) -> Option<(f32, u16)> {
     let o = g.bld_owner[s];
-    let mut opts: Vec<(u32, bool)> = Vec::new();
+    let mut opts: Vec<(f32, u16)> = Vec::new();
     for id in &g.trade.adj[s] {
         if let Some(r) = g.trade.rails.get(id) {
-            if !r.done() {
+            if !r.done(t) {
                 continue;
             }
-            let (other, fwd) = if r.a as usize == s { (r.b as usize, true) } else { (r.a as usize, false) };
-            let ok = g.bld[other] == 1 && g.bld_owner[other] == o && g.trade.inv[other].as_ref().map_or(false, |i| t >= i.done[3]);
+            let other = if r.a as usize == s { r.b } else { r.a };
+            let ok = g.bld[other as usize] == 1 && g.bld_owner[other as usize] == o && g.trade.inv[other as usize].as_ref().map_or(false, |i| t >= i.done[3]);
             if ok {
-                opts.push((*id, fwd));
+                opts.push((r.path.len() as f32, other));
             }
         }
     }
@@ -329,7 +320,36 @@ fn pick_dest(g: &Game, s: usize, t: u32) -> Option<(u32, bool)> {
     }
 }
 
-// one tick of one investment: extract, carry along the road, refine, carry along the road, load a train
+// how long the next round inside the industry takes: a random time by how rich the ground is, sped up by the stats
+pub fn round_ticks(inv: &Invest, lvl: u8) -> u32 {
+    let (lo, hi) = EXTRACT_SECS[(lvl as usize).min(2)];
+    let secs = rand::gen_range(lo, hi) / inv.lv[0] + REFINE_SECS / inv.lv[1] + rand::gen_range(INNER_SECS.0, INNER_SECS.1) / inv.lv[2];
+    (secs * SEC).round().max(1.0) as u32
+}
+
+// goods arrive at a Station: the transport pays, and the industry consumes them to improve its three stats
+fn deliver(g: &mut Game, o: usize, dest: usize, kind: u8) {
+    if g.bld[dest] != 1 || g.bld_owner[dest] as usize != o {
+        return;
+    }
+    if let Some(inv) = g.trade.inv[dest].as_mut() {
+        for k in 0..3 {
+            inv.lv[k] = (inv.lv[k] + STAT_GAIN).min(STAT_MAX);
+        }
+    } else {
+        return;
+    }
+    pay(g, o, ACTION_STARS);
+    let p = &mut g.roy.players[o];
+    match kind {
+        0 => p.food += 1,
+        1 => p.steel += 1,
+        _ => p.fuel += 1,
+    }
+    g.trade.trades += 1;
+}
+
+// one tick of one industry: only timers are checked
 fn run_invest(g: &mut Game, s: usize, o: usize, t: u32) {
     let mut inv = g.trade.inv[s].take().unwrap();
     let (kind, lvl) = g.trade.slot_res[s];
@@ -341,59 +361,43 @@ fn run_invest(g: &mut Game, s: usize, o: usize, t: u32) {
             plan_rails(g, s, inv.cells[3]); // not connected yet: look again now and then
         }
     }
+    let mut arrived: Vec<u16> = Vec::new();
     if kind <= 2 && inv.road[0].done(t) && inv.road[1].done(t) {
-        let (len0, len1) = (inv.road[0].len(), inv.road[1].len());
-        let (mut a0, mut a1) = (0u32, 0u32);
-        inv.cargo.retain_mut(|c| {
-            c.pos += CARGO_SPEED;
-            if c.pos >= if c.road == 0 { len0 } else { len1 } {
-                if c.road == 0 {
-                    a0 += 1;
-                } else {
-                    a1 += 1;
-                }
+        inv.ships.retain(|&(at, dest)| {
+            if t >= at {
+                arrived.push(dest);
                 false
             } else {
                 true
             }
         });
-        inv.refi_q += a0;
-        inv.ts_q += a1;
-        let fly = |inv: &Invest, r: u8| inv.cargo.iter().filter(|c| c.road == r).count() as u32;
+        // a round of extracting, refining and moving inside the industry ends
         let mut stars = 0.0;
-        // the Extractor takes the resource out of the ground
-        if inv.refi_q + fly(&inv, 0) < BUF_CAP {
-            inv.work[0] += inv.lv[0];
-            if inv.work[0] >= EXTRACT_TICKS[lvl as usize] {
-                inv.work[0] = 0.0;
-                stars += ACTION_STARS;
-                inv.cargo.push(Cargo { road: 0, pos: 0.0 });
-            }
+        if inv.cycle_end != NONE && t >= inv.cycle_end {
+            inv.cycle_end = NONE;
+            inv.stock += 1;
+            stars += 2.0 * ACTION_STARS; // the extraction and the transformation
         }
-        // the Refinery turns it into goods
-        if inv.refi_q > 0 && inv.ts_q + fly(&inv, 1) < BUF_CAP {
-            inv.work[1] += inv.lv[1];
-            if inv.work[1] >= REFINE_TICKS {
-                inv.work[1] = 0.0;
-                inv.refi_q -= 1;
-                stars += ACTION_STARS;
-                inv.cargo.push(Cargo { road: 1, pos: 0.0 });
-            }
+        if inv.cycle_end == NONE && inv.stock < BUF_CAP {
+            inv.cycle_end = t + round_ticks(&inv, lvl);
         }
-        // the Station loads a train when a railway leads somewhere
-        if inv.ts_q > 0 {
-            if let Some((rail, fwd)) = pick_dest(g, s, t) {
-                inv.work[2] += inv.lv[2];
-                if inv.work[2] >= LOAD_TICKS {
-                    inv.work[2] = 0.0;
-                    inv.ts_q -= 1;
-                    g.trade.trains.push(Train { rail, fwd, pos: 0.0, kind, owner: o as u16 });
+        // finished goods set off towards another industry; the trip takes as long as the distance
+        while inv.stock > 0 {
+            match pick_dest(g, s, t) {
+                Some((len, dest)) => {
+                    inv.stock -= 1;
+                    let trip = (len * TRIP_TICKS_PER_TILE / inv.lv[2]).max(1.0) as u32;
+                    inv.ships.push_back((t + trip, dest));
                 }
+                None => break,
             }
         }
         pay(g, o, stars);
     }
     g.trade.inv[s] = Some(inv);
+    for dest in arrived {
+        deliver(g, o, dest as usize, kind);
+    }
 }
 
 pub fn step(g: &mut Game) {
@@ -414,46 +418,23 @@ pub fn step(g: &mut Game) {
             run_invest(g, s, o, t);
         }
     }
-    for r in g.trade.rails.values_mut() {
-        if r.built < r.need {
-            r.built += 1.0;
-        }
-    }
-    // trains run; a delivery pays for the transport and the goods are consumed to improve the receiving investment
-    let mut arrived: Vec<(u16, u8, usize)> = Vec::new();
-    {
-        let rails = &g.trade.rails;
-        g.trade.trains.retain_mut(|tr| match rails.get(&tr.rail) {
-            None => false,
-            Some(r) => {
-                tr.pos += TRAIN_SPEED;
-                if tr.pos >= (r.path.len().max(2) - 1) as f32 {
-                    arrived.push((tr.owner, tr.kind, if tr.fwd { r.b } else { r.a } as usize));
-                    false
-                } else {
-                    true
-                }
-            }
-        });
-    }
-    for (o, kind, dest) in arrived {
-        pay(g, o as usize, ACTION_STARS);
-        if let Some(inv) = g.trade.inv[dest].as_mut() {
-            for k in 0..3 {
-                inv.lv[k] = (inv.lv[k] + STAT_GAIN).min(STAT_MAX);
-            }
-        }
-        let p = &mut g.roy.players[o as usize];
-        match kind {
-            0 => p.food += 1,
-            1 => p.steel += 1,
-            _ => p.fuel += 1,
-        }
-        g.trade.trades += 1;
-    }
 }
 
-// what a menu says about the investment in a slot: the step it is at, or how it is doing
+// the seconds shown on a running industry: how long until its current round is done
+pub fn label(g: &Game, s: usize) -> Option<String> {
+    let inv = g.trade.inv[s].as_ref()?;
+    let t = g.roy.tick;
+    if g.trade.slot_res[s].0 > 2 || !(inv.road[0].done(t) && inv.road[1].done(t)) {
+        return None;
+    }
+    if inv.cycle_end == NONE {
+        return Some("wait".to_string()); // goods are piling up: no railway to send them on
+    }
+    let secs = (inv.cycle_end.saturating_sub(t) as f32 * 0.2 / SPEEDS[g.speed_i]).ceil() as i32;
+    Some(format!("{}s", secs))
+}
+
+// what a menu says about the industry in a slot: the step it is at, or how it is doing
 pub fn stage_text(g: &Game, s: usize) -> String {
     let t = g.roy.tick;
     let speed = SPEEDS[g.speed_i];
@@ -477,13 +458,14 @@ pub fn stage_text(g: &Game, s: usize) -> String {
         return "no resources here".to_string();
     }
     format!(
-        "{} > {} ({}) | Ext {:.1} Ref {:.1} Stn {:.1} | {} rail(s)",
+        "{} > {} ({}) | Ext {:.1} Ref {:.1} Stn {:.1} | {} rail(s) | {}",
         RES_NAMES[k as usize],
         PRODUCTS[k as usize],
         LEVEL_NAMES[l as usize],
         inv.lv[0],
         inv.lv[1],
         inv.lv[2],
-        g.trade.adj[s].len()
+        g.trade.adj[s].len(),
+        label(g, s).unwrap_or_default()
     )
 }

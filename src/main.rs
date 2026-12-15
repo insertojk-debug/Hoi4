@@ -390,6 +390,7 @@ async fn main() {
             ctext(label, c.x, c.y, ic * 0.6, if dark { WHITE } else { BLACK });
         }
         draw_trains(&g, &l, sw, ty, &to_screen, scale);
+        draw_industry_labels(&g, &l, sw, ty, &to_screen, scale);
         // path of the selected ship
         if let Some(id) = g.sel_army {
             if let Some(a) = g.armies.iter().find(|a| a.id == id) {
