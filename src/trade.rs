@@ -29,7 +29,7 @@ pub const REFINE_SECS: f32 = 3.0;
 pub const INNER_SECS: (f32, f32) = (3.0, 5.0);
 pub const TRIP_TICKS_PER_TILE: f32 = 4.0;
 pub const ACTION_STARS: f32 = 0.1; // each extraction, each transformation and each transport pays this
-pub const STAT_GAIN: f32 = 0.1; // goods that arrive improve the Extractor, Refinery and Station of the industry by this
+pub const STAT_GAIN: f32 = 0.1; // each time a Station sends goods off, it uses them to improve its industry's Extractor, Refinery and Station by this
 pub const STAT_MAX: f32 = 3.0;
 // the moving trains and cargo on the map are only a picture: they are slow and do not depend on any timer
 pub const ANIM_TRAIN: f32 = 0.08; // tiles per tick
@@ -327,25 +327,12 @@ pub fn round_ticks(inv: &Invest, lvl: u8) -> u32 {
     (secs * SEC).round().max(1.0) as u32
 }
 
-// goods arrive at a Station: the transport pays, and the industry consumes them to improve its three stats
-fn deliver(g: &mut Game, o: usize, dest: usize, kind: u8) {
-    if g.bld[dest] != 1 || g.bld_owner[dest] as usize != o {
-        return;
-    }
-    if let Some(inv) = g.trade.inv[dest].as_mut() {
-        for k in 0..3 {
-            inv.lv[k] = (inv.lv[k] + STAT_GAIN).min(STAT_MAX);
-        }
-    } else {
+// goods arrive at another Station: the transport pays a star (the goods were already used up when they were sent)
+fn deliver(g: &mut Game, o: usize, dest: usize) {
+    if g.bld[dest] != 1 || g.bld_owner[dest] as usize != o || g.trade.inv[dest].is_none() {
         return;
     }
     pay(g, o, ACTION_STARS);
-    let p = &mut g.roy.players[o];
-    match kind {
-        0 => p.food += 1,
-        1 => p.steel += 1,
-        _ => p.fuel += 1,
-    }
     g.trade.trades += 1;
 }
 
@@ -386,6 +373,16 @@ fn run_invest(g: &mut Game, s: usize, o: usize, t: u32) {
             match pick_dest(g, s, t) {
                 Some((len, dest)) => {
                     inv.stock -= 1;
+                    // each time it hauls goods to another Station, the industry uses them up to improve its own stats
+                    for k in 0..3 {
+                        inv.lv[k] = (inv.lv[k] + STAT_GAIN).min(STAT_MAX);
+                    }
+                    let p = &mut g.roy.players[o];
+                    match kind {
+                        0 => p.food += 1,
+                        1 => p.steel += 1,
+                        _ => p.fuel += 1,
+                    }
                     let trip = (len * TRIP_TICKS_PER_TILE / inv.lv[2]).max(1.0) as u32;
                     inv.ships.push_back((t + trip, dest));
                 }
@@ -396,7 +393,7 @@ fn run_invest(g: &mut Game, s: usize, o: usize, t: u32) {
     }
     g.trade.inv[s] = Some(inv);
     for dest in arrived {
-        deliver(g, o, dest as usize, kind);
+        deliver(g, o, dest as usize);
     }
 }
 
