@@ -326,7 +326,7 @@ pub fn frame_front(g: &mut Game, l: &Lay, enemy: u16, sw: f32, cam: &mut Vec2, z
     let panel_h = l.fs * 7.4 + 14.0;
     let view_h = (l.avail_h - panel_h).max(l.avail_h * 0.4);
     let (w, h) = ((hi.x - lo.x).max(60.0), (hi.y - lo.y).max(60.0));
-    *zoom = ((sw * 0.8 / w).min(view_h * 0.8 / h) / l.base).clamp(3.0, 24.0);
+    *zoom = ((sw * 0.8 / w).min(view_h * 0.8 / h) / l.base).clamp(3.0, MAX_ZOOM);
     let scale = l.base * *zoom;
     let center = (lo + hi) / 2.0;
     let vis_mid = l.top + view_h / 2.0;

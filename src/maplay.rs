@@ -47,9 +47,9 @@ pub fn draw_eco(g: &Game, l: &Lay, sw: f32) {
 // ---- railways and trains ----
 
 // the tracks between civilian factories; one under construction is drawn only as far as it has got
-pub fn draw_rails(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
+fn draw_rails(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32, det: &Detail) {
     let tile = S as f32 * scale;
-    let all = tile >= 2.5; // other nations' railways only when zoomed in
+    let all = det.rails; // other nations' railways only when few are in view
     let w = (tile * 0.7).clamp(1.5, 6.0);
     let m = 250.0;
     for r in g.trade.rails.values() {
@@ -82,9 +82,9 @@ pub fn draw_rails(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) 
 
 // The trains are only a picture: on every finished railway two wagons shuttle slowly to and fro, one for the goods of each end.
 // Nothing here is simulated; where a wagon is depends only on the clock.
-pub fn draw_trains(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
+fn draw_trains(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32, det: &Detail) {
     let tile = S as f32 * scale;
-    let all = tile >= 2.5;
+    let all = det.rails;
     let size = (tile * 1.5).clamp(6.0, 14.0);
     let now = g.roy.tick;
     let tf = now as f32;
@@ -113,7 +113,7 @@ pub fn draw_trains(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
 }
 
 // the seconds on each of your running industries: the time until its current round is done
-pub fn draw_industry_labels(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
+fn draw_industry_labels(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
     let tile = S as f32 * scale;
     for &su in &g.bslots {
         let s = su as usize;
@@ -143,8 +143,51 @@ pub fn draw_industry_labels(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn
     }
 }
 
+// How much to draw this frame. Everything shown costs the phone time and, above all, memory: every switch between
+// drawing shapes and drawing text starts a new draw call with its own big buffer. So other nations' railways and
+// industries are drawn in full only when few of them are on screen (yours always are), and text is drawn last, in one go.
+const INVEST_BUDGET: usize = 150;
+const RAIL_BUDGET: usize = 250;
+
+pub struct Detail {
+    pub rails: bool,  // other nations' railways and wagons
+    pub invest: bool, // other nations' industries with their buildings and roads
+}
+
+fn detail_level(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) -> Detail {
+    let mut d = Detail { rails: false, invest: false };
+    if S as f32 * scale < 5.0 {
+        return d; // too far away to see them
+    }
+    let on = |p: Vec2| p.x > -150.0 && p.x < sw + 150.0 && p.y > l.top - 150.0 && p.y < ty + 150.0;
+    let inv_n = g.trade.inv.iter().enumerate().filter(|(s, i)| i.is_some() && g.bld_owner[*s] != 0 && on(to_screen(g.provs[*s].pos))).count();
+    let rail_n = g
+        .trade
+        .rails
+        .values()
+        .filter(|r| r.owner != 0 && (on(to_screen(g.provs[r.a as usize].pos)) || on(to_screen(g.provs[r.b as usize].pos))))
+        .count();
+    d.invest = inv_n <= INVEST_BUDGET;
+    d.rails = rail_n <= RAIL_BUDGET;
+    d
+}
+
+// the railways and industries, drawn under the factory icons
+pub fn draw_economy_under(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) -> Detail {
+    let det = detail_level(g, l, sw, ty, to_screen, scale);
+    draw_rails(g, l, sw, ty, to_screen, scale, &det);
+    draw_invest(g, l, sw, ty, to_screen, scale, &det);
+    det
+}
+
+// the wagons and your industries' seconds, drawn over the icons
+pub fn draw_economy_over(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32, det: &Detail) {
+    draw_trains(g, l, sw, ty, to_screen, scale, det);
+    draw_industry_labels(g, l, sw, ty, to_screen, scale);
+}
+
 // the buildings of each Civilian Industry (Local Government, Extractor, Refinery, Station) and the roads between them
-pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32) {
+fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2) -> Vec2, scale: f32, det: &Detail) {
     let tile = S as f32 * scale;
     if tile < 4.0 {
         return; // too far away to see them
@@ -154,16 +197,27 @@ pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
     let w = (tile * 0.5).clamp(1.5, 5.0);
     const COLS: [[f32; 3]; 4] = [[0.92, 0.92, 0.96], [0.55, 0.38, 0.22], [0.85, 0.40, 0.15], [0.30, 0.50, 0.85]];
     const LET: [&str; 4] = ["G", "E", "R", "T"];
+    let mut letters: Vec<(f32, f32, usize)> = Vec::new(); // the letters of your own buildings: drawn last
     for (s, inv) in g.trade.inv.iter().enumerate() {
         let inv = match inv {
             Some(i) => i,
             None => continue,
         };
+        let mine = g.bld_owner[s] == 0;
         let p0 = to_screen(g.cells.pos(inv.cells[0] as usize));
         if p0.x < -150.0 || p0.x > sw + 150.0 || p0.y < l.top - 150.0 || p0.y > ty + 150.0 {
             continue;
         }
         let at = |c: u32| to_screen(g.cells.pos(c as usize));
+        let kind = g.trade.slot_res[s].0.min(2);
+        let out = owner_color(g, g.bld_owner[s] as usize);
+        if !mine && !det.invest {
+            // too many on screen: just one small square for the industry
+            let r = Rect::new(p0.x - size / 2.0, p0.y - size / 2.0, size, size);
+            draw_rectangle(r.x, r.y, r.w, r.h, res_color(kind, 2));
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, out);
+            continue;
+        }
         for r in inv.road.iter() {
             let n = r.path.len();
             if n < 2 {
@@ -182,7 +236,6 @@ pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
                 prev = p;
             }
         }
-        let kind = g.trade.slot_res[s].0.min(2);
         // a picture of material on the roads: a pale dot to the Refinery, a strong one to the Station; no timer behind it
         if t >= inv.done[3] && inv.road.iter().all(|r| r.done(t)) {
             for (ri, r) in inv.road.iter().enumerate() {
@@ -200,7 +253,6 @@ pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
                 draw_circle_lines(pt.x, pt.y, (tile * 0.55).clamp(2.0, 5.0), 1.0, WHITE);
             }
         }
-        let out = owner_color(g, g.bld_owner[s] as usize);
         for b in 0..4 {
             let c = at(inv.cells[b]);
             let r = Rect::new(c.x - size / 2.0, c.y - size / 2.0, size, size);
@@ -208,11 +260,15 @@ pub fn draw_invest(g: &Game, l: &Lay, sw: f32, ty: f32, to_screen: &dyn Fn(Vec2)
                 let k = COLS[b];
                 draw_rectangle(r.x, r.y, r.w, r.h, Color::new(k[0], k[1], k[2], 1.0));
                 draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, out);
-                let dark = b == 0;
-                ctext(LET[b], c.x, c.y, size * 0.75, if dark { BLACK } else { WHITE });
+                if mine && size >= 9.0 {
+                    letters.push((c.x, c.y, b));
+                }
             } else {
                 draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, Color::new(1.0, 1.0, 1.0, 0.35)); // not built yet
             }
         }
+    }
+    for (x, y, b) in letters {
+        ctext(LET[b], x, y, size * 0.75, if b == 0 { BLACK } else { WHITE });
     }
 }
