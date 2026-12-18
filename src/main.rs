@@ -40,7 +40,7 @@ async fn main() {
     royale::init(&mut g);
     let mut screen = 0u8; // 0 = title, 1 = playing
     let mut cam = vec2(MW as f32 / 2.0, MH as f32 / 2.0);
-    let mut zoom = 1.0f32;
+    let mut zoom = MIN_ZOOM;
     let mut press: Option<(Vec2, Vec2)> = None;
     let mut moved = false;
     let mut pinch_prev: Option<f32> = None;
@@ -65,7 +65,7 @@ async fn main() {
             if title_screen(&g, &l, sw, sh, mouse) {
                 royale::init(&mut g);
                 cam = vec2(MW as f32 / 2.0, MH as f32 / 2.0);
-                zoom = 1.0;
+                zoom = MIN_ZOOM;
                 press = None;
                 tray_press = None;
                 tray_scroll = 0.0;
@@ -94,14 +94,14 @@ async fn main() {
         // ---- input ----
         let (_, wy) = mouse_wheel();
         if wy != 0.0 {
-            zoom = (zoom * (1.0 + 0.1 * wy.signum())).clamp(1.0, MAX_ZOOM);
+            zoom = (zoom * (1.0 + 0.1 * wy.signum())).clamp(MIN_ZOOM, MAX_ZOOM);
         }
         let ts = touches();
         if ts.len() >= 2 {
             let d = ts[0].position.distance(ts[1].position);
             if let Some(pd) = pinch_prev {
                 if pd > 1.0 {
-                    zoom = (zoom * d / pd).clamp(1.0, MAX_ZOOM);
+                    zoom = (zoom * d / pd).clamp(MIN_ZOOM, MAX_ZOOM);
                 }
             }
             pinch_prev = Some(d);
@@ -174,8 +174,8 @@ async fn main() {
                     match bi {
                         0 => g.paused = !g.paused,
                         1 => g.speed_i = (g.speed_i + 1) % SPEEDS.len(),
-                        2 => zoom = (zoom * 1.4).clamp(1.0, MAX_ZOOM),
-                        _ => zoom = (zoom / 1.4).clamp(1.0, MAX_ZOOM),
+                        2 => zoom = (zoom * 1.4).clamp(MIN_ZOOM, MAX_ZOOM),
+                        _ => zoom = (zoom / 1.4).clamp(MIN_ZOOM, MAX_ZOOM),
                     }
                 } else if g.roy.started && royale::lb_rect(l.fs, l.top, sw).contains(mouse) {
                     lb_press = Some(mx); // swipe the leaderboard to change its page
@@ -267,7 +267,7 @@ async fn main() {
                                 let anchor = g.cells.pos(c);
                                 if let Some(pos) = royale::tap(&mut g, c, anchor) {
                                     cam = pos; // jump to your capital
-                                    zoom = MAX_ZOOM * 0.75;
+                                    zoom = 12.0;
                                 }
                             }
                         }

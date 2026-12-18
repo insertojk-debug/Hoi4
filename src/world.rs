@@ -42,8 +42,10 @@ pub const ATK: [f32; 5] = [1.3, 2.0, 1.2, 1.0, 1.8];
 pub const DEF: [f32; 5] = [0.85, 1.8, 1.1, 1.6, 0.6];
 pub const SPD: [f32; 5] = [1.0, 1.6, 1.4, 0.7, 1.0];
 pub const TRAIN_TIME: [f32; 2] = [50.0, 90.0]; // ticks to train a troop with one military factory
-// The most you can zoom in. Drawing everything gets heavy when it is close up, so this is kept low on purpose.
-pub const MAX_ZOOM: f32 = 8.0;
+// How far you can zoom. Zooming OUT is what is limited: the further out you are, the more of the world is on screen
+// and the more there is to draw. At MIN_ZOOM you see about a third of the world's width instead of all of it.
+pub const MIN_ZOOM: f32 = 3.0;
+pub const MAX_ZOOM: f32 = 24.0;
 pub const MAX_CARDS: usize = 40; // troops can be training at the same time, this many cards at most
 
 // narrow straits inside one landmass (lon,lat segments): small tiles on opposite sides are not linked
