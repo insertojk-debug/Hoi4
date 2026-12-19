@@ -181,15 +181,18 @@ pub fn ai_step(g: &mut Game) {
         }
         let aggr = g.roy.players[i].aggr;
         let wars = g.roy.war_with[i].len();
+        // A bot with many frontlines is surrounded: it thinks of defence. It rarely starts a fight, and is keener on peace and friends.
+        let frontlines = g.roy.nbrs[i].len();
+        let calm = ((frontlines as f32 - 1.0) / 4.0).clamp(0.0, 1.0); // 0 with one frontline, 1 with five or more
         // end a war
-        if wars > 0 && rand::gen_range(0.0f32, 1.0) < (1.0 - w) * 0.2 {
+        if wars > 0 && rand::gen_range(0.0f32, 1.0) < (1.0 - w) * 0.2 * (1.0 + 2.0 * calm) {
             let e = g.roy.war_with[i][rand::gen_range(0, wars)] as usize;
             if propose_peace(g, i, e) && e == 0 {
                 g.say(&format!("Bot {} made peace with you", i));
             }
         }
         // make a friend (bots do not ask the player)
-        if rand::gen_range(0.0f32, 1.0) < (1.0 - w) * 0.1 {
+        if rand::gen_range(0.0f32, 1.0) < (1.0 - w) * 0.1 * (1.0 + 3.0 * calm) {
             if let Some(n) = neighbour_owner(g, i) {
                 if n != 0 && !at_war(g, i, n) {
                     propose_alliance(g, i, n);
@@ -197,9 +200,9 @@ pub fn ai_step(g: &mut Game) {
             }
         }
         // pick a fight with a neighbour
-        let max_wars = if aggr > 0.7 { 3 } else { 2 };
+        let max_wars = if frontlines >= 3 { 1 } else if aggr > 0.7 { 3 } else { 2 };
         let declared = g.roy.pending.iter().filter(|p| p.0 as usize == i).count();
-        if g.roy.war_with[i].len() + declared < max_wars && rand::gen_range(0.0f32, 1.0) < w * (0.3 + aggr) * 0.35 {
+        if g.roy.war_with[i].len() + declared < max_wars && rand::gen_range(0.0f32, 1.0) < w * (0.3 + aggr) * 0.35 * (1.0 - calm) {
             if let Some(n) = neighbour_owner(g, i) {
                 // give a human player a few minutes before bots turn on them
                 let grace = n == 0 && tick < PLAYER_GRACE;
